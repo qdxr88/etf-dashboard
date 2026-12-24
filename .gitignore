@@ -1,0 +1,17 @@
+/.tushare-token
+/.openai-key
+
+/.sxdata-token
+/.sx-cache/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+.venv/
+.*-token
+.*-key
+/.report-*
+/etf_report*.md
+/etf_report*.html
+*.log
+*.zip
