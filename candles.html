@@ -1,0 +1,62 @@
+﻿<style>
+#candles{position:fixed;z-index:99;width:min(470px,95vw);padding:14px;background:#101e28;border:1px solid #45606d;box-shadow:0 12px 44px #0009;border-radius:12px;font-variant-numeric:tabular-nums}
+#candles svg{display:block;width:100%;max-height:52vh}
+#candles h3{display:flex;justify-content:space-between;align-items:center;font-size:15px}
+#candles p{color:#e1edef;font-size:13px;margin:6px 0}
+#study{margin:18px 0}#study p{margin:12px 0;color:var(--muted)}
+#study table{min-width:940px}#study tbody tr:nth-child(4n+1){background:#1d3541}
+#etf-rows td:first-child{cursor:crosshair}
+</style>
+<aside id="candles" hidden aria-label="近十日蜡烛图"></aside>
+<script>
+(()=>{
+ const series=__DATA__;
+ const box=document.getElementById('candles');
+ const fmt=n=>n.toFixed(3);
+ let timer;
+ function closeSoon(){clearTimeout(timer);timer=setTimeout(()=>box.hidden=true,220)}
+ function show(cell){
+   clearTimeout(timer);
+   const code=cell.parentElement.id.slice(4), data=series[code];
+   if(!data?.length){box.hidden=true;return}
+   const hi=Math.max(...data.map(d=>d[2])), lo=Math.min(...data.map(d=>d[3]));
+   const y=v=>18+150*(hi-v)/(hi-lo||1);
+   let svg='<svg viewBox="0 0 440 205" role="img" aria-label="红涨绿跌，价格单位元">';
+   for(let i=0;i<=4;i++){
+     const v=hi-(hi-lo)*i/4;
+     svg+='<path d="M44 '+y(v)+'H438" stroke="#2a414e"/><text x="0" y="'+(y(v)+4)+'" fill="#afc3ce" font-size="11">'+fmt(v)+'</text>';
+   }
+   data.forEach(([date,o,h,l,c],i)=>{
+     const x=64+i*39,color=c>o?'#ff8585':c<o?'#5ed5aa':'#d6e3ec';
+     svg+='<path stroke="'+color+'" stroke-width="1.6" d="M'+x+' '+y(h)+'V'+y(l)+'"/>'+
+       '<rect fill="'+color+'" x="'+(x-9)+'" y="'+Math.min(y(o),y(c))+'" width="18" height="'+Math.max(1.5,Math.abs(y(o)-y(c)))+'"/>'+
+       '<text text-anchor="middle" fill="#b1c6d2" x="'+x+'" y="191" font-size="11">'+date.slice(4,6)+'/'+date.slice(6)+'</text>';
+   });
+   box.innerHTML='<h3></h3><p></p>'+svg+'<rect id="pickDay" width="36" height="176" y="6" rx="4" fill="#fff" opacity=".07"/></svg><small>最近 '+data.length+' 个已收盘交易日 · 不复权 · 红涨绿跌 · 移入图内查看每日价格</small>';
+   box.querySelector('h3').textContent=cell.querySelector('a').textContent+' · '+code;
+   function pick(i){
+     const [d,o,h,l,c]=data[i];
+     box.querySelector('#pickDay').setAttribute('x',46+i*39);
+     box.querySelector('p').textContent=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6)+'　开 '+fmt(o)+'　高 '+fmt(h)+'　低 '+fmt(l)+'　收 '+fmt(c);
+   }
+   pick(data.length-1);
+   const chart=box.querySelector('svg');
+   chart.onpointermove=ev=>{
+     const x=new DOMPoint(ev.clientX,ev.clientY).matrixTransform(chart.getScreenCTM().inverse()).x;
+     pick(Math.min(data.length-1,Math.max(0,Math.round((x-64)/39))));
+   };
+   box.hidden=false;
+   const r=cell.getBoundingClientRect();
+   box.style.left=Math.max(4,Math.min(r.right+4,innerWidth-box.offsetWidth-6))+'px';
+   box.style.top=Math.max(4,Math.min(r.top-45,innerHeight-box.offsetHeight-6))+'px';
+ }
+ for(const cell of document.querySelectorAll('#etf-rows td:first-child')){
+   cell.onpointerenter=cell.onfocusin=()=>show(cell);
+   cell.onpointerleave=cell.onfocusout=closeSoon;
+ }
+ box.onpointerenter=()=>clearTimeout(timer);
+ box.onpointerleave=closeSoon;
+ document.addEventListener('keydown',ev=>{if(ev.key==='Escape')box.hidden=true});
+ document.addEventListener('scroll',()=>box.hidden=true,true);
+})();
+</script>
