@@ -5,6 +5,9 @@ import pandas as pd
 import sxfeed as feed
 import etf_analysis as e
 
+FULL_SAMPLE_NOTE = ('全样本包含回测区间内所有有次日收盘结果的 ETF × 交易日记录。'
+                    '交叉列的全部表示汇总时不限 MACD 信号，量能列可再按成交量分组。')
+
 
 def crosses(close):
     dif, dea = e.macd_lines(close)
@@ -95,7 +98,8 @@ def enrich(document,day):
     records = {key[:6]:part.tail(10)[['日期','开盘','最高','最低','收盘']].values.tolist()
                for key,part in df.groupby('代码')}
     widget = Path(__file__).with_name('candles.html').read_text(encoding='utf-8-sig')
-    return document.replace('__STUDY__',study.read_text(encoding='utf8')).replace(
+    panel = study.read_text(encoding='utf8').replace('<p>', f'<p>{FULL_SAMPLE_NOTE}', 1)
+    return document.replace('__STUDY__',panel).replace(
         '__CANDLES__',widget.replace('__DATA__',json.dumps(records,allow_nan=False)))
 
 

@@ -18,6 +18,7 @@ WATCHLIST = dict(line.split(maxsplit=1) for line in """159797 医疗器械ETF汇
 159637 新能源车ETF东财
 588790 科创AI ETF博时
 588080 科创50ETF易方达
+588030 科创100ETF博时
 159218 卫星ETF招商
 512660 军工ETF国泰
 159241 航空航天ETF天弘
@@ -47,6 +48,7 @@ WATCHLIST = dict(line.split(maxsplit=1) for line in """159797 医疗器械ETF汇
 159707 地产ETF华宝
 159698 粮食ETF鹏华
 562950 消费电子ETF易方达
+562920 信息安全ETF易方达
 159052 储能电池ETF嘉实
 159123 光伏ETF嘉实
 589720 科创创新药ETF国泰
@@ -66,6 +68,7 @@ WATCHLIST = dict(line.split(maxsplit=1) for line in """159797 医疗器械ETF汇
 515260 电子ETF华宝
 159259 成长ETF易方达""".splitlines())
 
+PRODUCT_NAME = "裤子在哪"
 MARKET_URL = "https://quote.eastmoney.com/choicezs/47.800005.html"
 WINDOWS = (5, 20, 60, 120, 250)
 CHINA_TIME = timezone(timedelta(hours=8))
@@ -645,7 +648,7 @@ DASHBOARD = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ETF 技术观察</title>
+<title>__PRODUCT__</title>
 <style>
 :root{color-scheme:dark;--bg:#0b1218;--panel:#131e27;--line:#273640;--text:#edf2f4;--muted:#a6b7c2;--accent:#81dfcf;--up:#ff9694;--down:#81dfad}
 *{box-sizing:border-box}
@@ -666,6 +669,7 @@ a{color:var(--accent);text-underline-offset:4px}
 .focus h2{color:var(--tone)} .focus .price{display:flex;align-items:center;justify-content:space-between}
 th[data-period] button::after{content:" ⇅";color:var(--muted)}
 th[data-period][aria-sort=other] button::after{content:attr(data-order);color:var(--accent)}
+#study th:not([aria-sort]) button::after{content:" ⇅";color:var(--muted)}
 .up{color:var(--up)} .down{color:var(--down)}
 .sheet{overflow:hidden}.toolbar{padding:14px 16px;display:flex;align-items:center;flex-wrap:wrap;gap:12px;border-bottom:1px solid var(--line)}
 input,select,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
@@ -695,7 +699,7 @@ details{padding:12px 16px;margin-top:16px} details p{margin-top:8px} summary{cur
 </head>
 <body>
 <main>
-<header><h1>ETF 技术观察</h1><div><p>__DATE__ · __COUNT__ 只取得技术数据</p>
+<header><h1>__PRODUCT__</h1><div><p>__DATE__ · __COUNT__ 只取得技术数据</p>
 <div class="refreshBar"><button id="refresh" type="button">↻ 刷新行情</button>
 <small role="status" id="refreshStatus">报告生成于 __UPDATED__</small></div></div></header>
 __FOCUS__
@@ -717,7 +721,7 @@ __MACD_SORT__
 <details><summary>指标与市场口径</summary>
 <p>背离按已收完的 K 线计算。比较相隔 4 至 40 根的相邻同类收盘价拐点，左右各两根确认。价格低点下降而 MACD DIF 抬高为底背离，高点抬高而 DIF 下降为顶背离。确认起保留 5 根，新的信号覆盖旧信号。时间为最近已完成的 K 线。</p>
 <p>__REVERSAL_RULE__</p>
-<p>ETF 历史价格使用前复权。30 和 60 分钟 MACD 使用腾讯财经同日复权价差调整分时收盘价。RSI 使用 14 日 Wilder 平滑。</p>
+<p>ETF 历史价格使用前复权。30 和 60 分钟 MACD 使用腾讯财经同日复权价差调整分时收盘价。RSI 使用 14 日 Wilder 平滑。融资余额为交易所 T+1 日频数据：「融资余额变动」列显示较前一交易日变动%及净增减额；「融资余额 / 占比」列显示融资余额占基金流通规模比（融资余额 ÷ (基金份额 × 当日收盘价)）及总融资余额。</p>
 </details>
 __MODEL__
 </section>
@@ -803,6 +807,36 @@ macdSort.addEventListener('change', () => {
   rows.splice(0, rows.length, ...sorted);
   for (const row of rows) body.append(row);
 });
+const studyTable = document.querySelector('#study table');
+if (studyTable) {
+  const studyHeaders = [...studyTable.tHead.rows[0].cells];
+  const studyBody = studyTable.tBodies[0];
+  for (const [index, header] of studyHeaders.entries()) {
+    const numeric = index >= 3;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = header.textContent.trim();
+    header.scope = 'col';
+    header.replaceChildren(button);
+    button.onclick = () => {
+      const current = header.getAttribute('aria-sort');
+      const ascending = current ? current === 'descending' : !numeric;
+      for (const other of studyHeaders) other.removeAttribute('aria-sort');
+      header.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
+      const sorted = [...studyBody.rows].sort((left, right) => {
+        const a = left.cells[index].textContent.trim();
+        const b = right.cells[index].textContent.trim();
+        if (!numeric) return a.localeCompare(b, 'zh-CN', {numeric: true}) * (ascending ? 1 : -1);
+        const x = Number.parseFloat(a), y = Number.parseFloat(b);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+          return Number(!Number.isFinite(x)) - Number(!Number.isFinite(y));
+        }
+        return (x - y) * (ascending ? 1 : -1);
+      });
+      for (const row of sorted) studyBody.append(row);
+    };
+  }
+}
 const refreshButton = document.getElementById('refresh');
 const refreshStatus = document.getElementById('refreshStatus');
 if (location.origin === 'http://127.0.0.1:18751') {
@@ -885,11 +919,45 @@ def macd_dashboard_cells(signals):
     )
 
 
-def dashboard_row(code, row, volume, signals, reversal, divergences=None):
+def format_rzye(value, *, signed=False):
+    if value is None:
+        return "—"
+    sign = "+" if signed and value > 0 else "-" if value < 0 else ""
+    magnitude = abs(value)
+    if magnitude >= 1e8:
+        return f"{sign}{magnitude / 1e8:.2f}亿"
+    return f"{sign}{magnitude / 1e4:.0f}万"
+
+
+def margin_dashboard_cells(info):
+    if not info:
+        empty = '<td class="muted" title="非两融标的或暂无数据">—</td>'
+        return empty + empty, None, None
+    change = info.get("change_pct")
+    change_amt = info.get("change_amt")
+    rzye = format_rzye(info.get("rzye"))
+    ratio = info.get("ratio_pct")
+    date_str = info.get("date", "")
+    if len(date_str) == 8:
+        date_str = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:]}"
+    title = f' title="两融日期 {escape(date_str)}"' if date_str else ""
+    amt_sub = f'<small>{escape(format_rzye(change_amt, signed=True))}</small>' if change_amt is not None else ""
+    change_cell = f'<td{title}>{signed_change(change)}{amt_sub}</td>'
+    ratio_text = f"{ratio:.2f}%" if ratio is not None else "—"
+    ratio_cell = f'<td{title}>{ratio_text}<small>总额 {escape(rzye)}</small></td>'
+    return change_cell + ratio_cell, change, ratio
+
+
+def dashboard_row(code, row, volume, signals, reversal, divergences=None, margin=None):
     name = escape(WATCHLIST[code])
     baidu_url = f"https://finance.baidu.com/etf/ab-{code}"
     state = volume_state(row, volume) if row else "量价待确认"
     attrs = {"search": f"{code} {WATCHLIST[code]}", "pattern": state}
+    margin_cells, margin_chg, margin_ratio = margin_dashboard_cells(margin)
+    if margin_chg is not None:
+        attrs["marginchg"] = margin_chg
+    if margin_ratio is not None:
+        attrs["marginratio"] = margin_ratio
     div_cells = ""
     if divergences is not None:
         for key, (value, stamp) in zip(("div30","div60","divday"), divergences):
@@ -919,11 +987,11 @@ def dashboard_row(code, row, volume, signals, reversal, divergences=None):
         proximity = f'{ma:.4f}<small>{signed_change(relative)} 距 MA20</small>' if ma else "—"
         cells = (f'<td>{price:.4f}<small>{escape(date_label)}</small></td><td>{position_cell}</td>'
                  f'<td>{signed_change(change)}</td>'
-                 f'<td>{volume_cell}</td><td>{trend_cell}</td>{macd_dashboard_cells(signals)}'
+                 f'<td>{volume_cell}</td><td>{trend_cell}</td>{margin_cells}{macd_dashboard_cells(signals)}'
                  f'{div_cells}<td>{rsi_cell}</td><td>{proximity}</td>')
     else:
         cells = ('<td colspan="5" class="muted">行情暂不可用</td>'
-                 + macd_dashboard_cells(signals) + div_cells + '<td colspan="2" class="muted">—</td>')
+                 + margin_cells + macd_dashboard_cells(signals) + div_cells + '<td colspan="2" class="muted">—</td>')
     label, _, evidence = reversal.partition(" · ")
     attrs["reversal"] = {"低开高走": 1, "未见反转": 0, "高开低走": -1}.get(label)
     cells += f'<td>{escape(label)}<small>{escape(evidence)}</small></td>'
@@ -935,7 +1003,7 @@ def dashboard_row(code, row, volume, signals, reversal, divergences=None):
             f'<small>{code}</small></td>{cells}</tr>')
 
 
-def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alerts, reversals, summary, frames=None, daily=None):
+def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alerts, reversals, summary, frames=None, daily=None, margins=None):
     by_code = {row["代码"]: row for row in rows}
     with ThreadPoolExecutor(max_workers=8) as executor:
         tasks = {code: executor.submit(volume_snapshot, code, row, cutoff, frames[code] if frames is not None else None) for code, row in by_code.items()}
@@ -968,11 +1036,13 @@ def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alert
         for code in codes:
             divs[code] = (dashboard_signals(daily[code], frames[code], now)
                           if code in frames else [(None,"数据不足")]*3)
+    margins = margins or {}
     table = "".join(dashboard_row(code, by_code.get(code), volumes.get(code),
-                                  by_signal.get(code, (None, None, None)), reversals[code], divs.get(code)) for code in order)
+                                  by_signal.get(code, (None, None, None)), reversals[code], divs.get(code), margins.get(code)) for code in order)
     patterns = sorted({volume_state(row, volumes[code]) for code, row in by_code.items()} | {"量价待确认"})
     fields = (("ETF", None), ("价格 / 行情时间", None), ("30 日价位", "position"), ("涨跌幅", "change"),
               ("同期量比 / 量价", "ratio"), ("3 日同期量能", "voltrend"),
+              ("融资余额变动", "marginchg"), ("融资余额 / 占比", "marginratio"),
               *((label, None) for label in MACD_CROSS_HEADERS), *extra, ("RSI(14)", "rsi"),
               ("MA20 / 乖离", "relative"), ("盘中走势", "reversal"))
     periods = dict(zip(MACD_CROSS_HEADERS, ("m30", "m60", "daily")))
@@ -981,7 +1051,8 @@ def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alert
                       if key else f'<th scope="col">{label}</th>' for label, key in fields)
     model = ('<details><summary>OpenAI 解读</summary><p class="model">'
              + escape("\n".join(model_lines).strip()) + "</p></details>") if model_lines else ""
-    document = (DASHBOARD.replace("__DATE__", str(cutoff)).replace("__COUNT__", str(len(rows)))
+    document = (DASHBOARD.replace("__PRODUCT__", escape(PRODUCT_NAME))
+                .replace("__DATE__", str(cutoff)).replace("__COUNT__", str(len(rows)))
                 .replace("__UPDATED__", datetime.now(CHINA_TIME).strftime("%m-%d %H:%M:%S"))
                 .replace("__FOCUS__", "".join(focus) or "<p>暂无足够数据。</p>")
                 .replace("__MACD_SORT__", MACD_SORT_CONTROL).replace("__HEADERS__", headers)
@@ -1274,10 +1345,15 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
         return adjusted, price_adjustments(adjusted, raw)
 
     frames = None
+    margins = {}
     if args.source == "sxdata":
         import sxfeed
         adjusted_daily, frames, quotes = sxfeed.snapshot(cutoff)
         adjustments = {c: dict.fromkeys(b.time.dt.normalize(), 0.) for c,b in frames.items()}
+        try:
+            margins = sxfeed.margin_summary(cutoff, codes)
+        except Exception as error:
+            logging.warning("融资余额获取失败（%s）", type(error).__name__)
     else:
         with ThreadPoolExecutor(max_workers=8) as executor:
             tasks = {code: executor.submit(load_adjustments, code) for code in codes}
@@ -1360,7 +1436,7 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
         failures.extend(f'- {row["代码"]} {row["清单名称"]} 近 3 分钟无报价' for row in stale)
         rows = [row for row in rows if row.get("盘中报价时间", "") >= fresh_after]
     report = [
-        f"# 场内 ETF 日线报告 · {cutoff}", "",
+        f"# {PRODUCT_NAME} · 场内 ETF 日线报告 · {cutoff}", "",
         f"数据来源 **{source_label}** · 行情成功 **{len(rows)}/{len(codes)} 只**", "",
     ]
     for days in (1, 20):
@@ -1477,7 +1553,7 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
     args.output.write_text("\n".join(report) + "\n", encoding="utf-8")
     print(f"报告：{args.output.resolve()}。行情成功 {len(rows)} 只，失败 {len(failures)} 只。")
     if args.html:
-        write_html_report(args.html, codes, rows, cutoff, model_lines, market, macd_alerts, reversals, summary, frames, adjusted_daily)
+        write_html_report(args.html, codes, rows, cutoff, model_lines, market, macd_alerts, reversals, summary, frames, adjusted_daily, margins)
         print(f"HTML：{args.html.resolve()}。")
     return 1 if failures or model_failed or (args.realtime and frames is None and market is None) else 0
 

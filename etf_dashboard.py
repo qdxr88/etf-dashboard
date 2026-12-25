@@ -3,7 +3,7 @@ import subprocess
 import sys
 import webbrowser
 import time
-from etf_analysis import datetime, CHINA_TIME, in_trading_session
+from etf_analysis import CHINA_TIME, PRODUCT_NAME, datetime, in_trading_session
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
@@ -114,12 +114,12 @@ if __name__ == "__main__":
     except OSError as error:
         if error.winerror != 10048:
             raise
-        print("看板已启动", URL)
+        print(f"{PRODUCT_NAME}已启动", URL)
         webbrowser.open(URL)
     else:
         with server:
             Thread(target=monitor, daemon=True).start()
-            print("请保持此窗口运行，按 Ctrl+C 停止刷新服务", URL)
+            print(f"{PRODUCT_NAME} · 请保持此窗口运行，按 Ctrl+C 停止刷新服务", URL)
             if "--no-browser" not in sys.argv:
                 webbrowser.open(URL)
             try:
