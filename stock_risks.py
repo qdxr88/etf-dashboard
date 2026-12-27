@@ -1,0 +1,353 @@
+"""Public A-share announcements and major negative risk screening."""
+import json
+import re
+import time
+from io import BytesIO
+from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+from pathlib import Path
+
+import requests
+
+ROOT = Path(__file__).resolve().parent / ".sx-cache" / "stocks" / "notices"
+INDEX = "https://np-anotice-stock.eastmoney.com/api/security/ann"
+INDEX_VERSION = 2
+WATCH = re.compile("减持|立案|退市|破产|风险警示|行政处罚|调查终结|上市流通|解除限售|解禁")
+
+REDUCTION_MIN_PCT = 1.0
+REDUCTION_HORIZON_DAYS = 30
+REDUCTION_PLAN = re.compile(r"减持.*(?:预披露|计划)|拟减持")
+REDUCTION_IGNORE = re.compile(r"不减持|届满|完成|结果|终止|进展|实施情况|触及|权益变动|取消|撤销|未实施|回购股份")
+REDUCTION_DONE = re.compile(r"减持.*(?:届满|完成|结果|终止|实施完毕)|(?:提前终止|终止).*减持")
+
+UNLOCK_WINDOW_DAYS = 30
+UNLOCK_TITLE = re.compile(r"(?:限售|解除限售|解禁|发行.*股份|发行股票|战略配售|网下配售).*上市流通|解除限售.*公告|限售股.*解禁")
+UNLOCK_IGNORE = re.compile(r"债券|可转债|基金|ETF|权证|核查意见|法律意见|保荐|独立财务顾问|回购注销|注销")
+
+INVESTIGATION = re.compile(r"立案告知书|立案调查")
+INVESTIGATION_DONE = re.compile(r"调查终结|结案|撤案|不予立案|解除立案")
+PENALTY = re.compile(r"行政处罚(?:事先)?告知书|行政处罚决定书")
+SEVERE_RISK = re.compile(
+    r"实施(?:退市|其他)风险警示|可能被终止上市|终止上市|申请破产重整|被申请破产|受理.*破产重整|公司.*破产清算"
+)
+SEVERE_IGNORE = re.compile(r"撤销.*风险警示|解除.*风险警示|破产企业财产处置专用账户|基金.*清算")
+
+CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6,
+          "七": 7, "八": 8, "九": 9, "十": 10, "十五": 15, "二十": 20, "三十": 30}
+
+
+def _to_int(token):
+    if token.isdigit():
+        return int(token)
+    if token in CN_NUM:
+        return CN_NUM[token]
+    if token.startswith("十") and len(token) == 2 and token[1] in CN_NUM:
+        return 10 + CN_NUM[token[1]]
+    return None
+
+
+def request(url, **params):
+    for attempt in range(3):
+        try:
+            res = requests.get(url, params=params, timeout=(4, 10))
+            res.raise_for_status()
+            payload = res.json()
+            if not payload.get("success") or not payload.get("data"):
+                raise ValueError("Announcement data unavailable")
+            return payload["data"]
+        except (requests.RequestException, ValueError):
+            if attempt == 2:
+                raise
+            time.sleep(1 + attempt)
+
+
+def save(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
+    tmp.replace(path)
+
+
+def announcements(codes, today):
+    codes = sorted(set(codes))
+    if not codes:
+        return {}
+    start = today - timedelta(days=180)
+    path = ROOT / "index.json"
+    cached_items = {}
+    if path.exists():
+        try:
+            cached = json.loads(path.read_bytes())
+            if (cached.get("version") == INDEX_VERSION and cached.get("day") == str(today)
+                    and time.time() - path.stat().st_mtime < 3600):
+                cached_items = cached.get("items", {})
+        except (ValueError, OSError):
+            cached_items = {}
+    missing = [c for c in codes if c not in cached_items]
+    items = {c: cached_items[c] for c in codes if c in cached_items}
+    if missing:
+        for c in missing:
+            items[c] = []
+        for offset in range(0, len(missing), 80):
+            batch = missing[offset:offset+80]
+
+            def page(n):
+                return request(INDEX, sr=-1, page_size=100, page_index=n, ann_type="A",
+                               stock_list=",".join(batch), begin_time=str(start), end_time=str(today))
+
+            first = page(1)
+            total = first["total_hits"]
+            rows = list(first["list"])
+            if total > 100:
+                with ThreadPoolExecutor(3) as pool:
+                    for result in pool.map(page, range(2, (total+99)//100+1)):
+                        rows.extend(result["list"])
+            if len(rows) != total or len({r["art_code"] for r in rows}) != total:
+                raise ValueError("Incomplete announcement pages")
+            for row in rows:
+                title = row["title"]
+                if not WATCH.search(title):
+                    continue
+                for security in row["codes"]:
+                    code = security["stock_code"]
+                    if code in batch and re.fullmatch(r"AN[0-9]+", row["art_code"]):
+                        items[code].append(dict(day=row["notice_date"][:10], title=title, id=row["art_code"]))
+        merged = dict(cached_items, **items)
+        save(path, dict(version=INDEX_VERSION, day=str(today), codes=sorted(merged), items=merged))
+    return items
+
+
+@lru_cache(maxsize=1)
+def organisations():
+    r = requests.get("https://www.cninfo.com.cn/new/data/szse_stock.json", timeout=12)
+    r.raise_for_status()
+    return {row["code"]: row["orgId"] for row in r.json()["stockList"]}
+
+
+def content(code, notice):
+    from pypdf import PdfReader
+    path = ROOT / (notice["id"] + ".json")
+    if path.exists():
+        return json.loads(path.read_bytes())
+    day = date.fromisoformat(notice["day"])
+    orgs = organisations()
+    if code not in orgs:
+        raise ValueError("Unknown organisation")
+    resp = requests.post("https://www.cninfo.com.cn/new/hisAnnouncement/query",
+                         data=dict(pageNum=1, pageSize=50, column="szse", tabName="fulltext",
+                                   stock=code + "," + orgs[code], isHLtitle="false",
+                                   seDate=f"{day - timedelta(days=1)}~{day + timedelta(days=1)}"), timeout=10)
+    resp.raise_for_status()
+    title = re.sub(r"\W", "", notice["title"].split(":", 1)[-1])
+    matches = [a for a in resp.json()["announcements"] or [] if a["secCode"] == code and
+               re.sub(r"\W", "", a["announcementTitle"]) == title]
+    if len(matches) != 1 or not re.fullmatch(r"finalpage/[\d-]+/\d+\.pdf", matches[0]["adjunctUrl"], re.I):
+        raise ValueError("Ambiguous announcement")
+    url = "https://static.cninfo.com.cn/" + matches[0]["adjunctUrl"]
+    resp = requests.get(url, timeout=12)
+    resp.raise_for_status()
+    pdf = PdfReader(BytesIO(resp.content))
+    text = "".join(p.extract_text() or "" for p in pdf.pages[:6])
+    text = re.sub(r"\s+", "", text).replace("％", "%").replace("，", ",")
+    if len(text) < 100:
+        raise ValueError("Missing PDF text")
+    save(path, text)
+    return text
+
+
+def parse_reduction_window(text, notice_day):
+    """Extract (start_date, end_date) of a shareholding reduction plan."""
+    min_start = notice_day - timedelta(days=5)
+    date_pat = r"(20\d{2})[年/-](\d{1,2})[月/-](\d{1,2})日?"
+    for match in re.finditer(date_pat + r"起?(?:至|～|~|—|-|到)" + date_pat, text):
+        try:
+            start = date(int(match[1]), int(match[2]), int(match[3]))
+            end = date(int(match[4]), int(match[5]), int(match[6]))
+        except ValueError:
+            continue
+        if min_start <= start <= end and (end - start).days <= 370:
+            return start, end
+    rel = re.search(
+        r"(?:公告|披露)之日起(?:(\d+|[一二两三四五六七八九十]+)个交易日)?后的?(\d+|[一二两三四五六七八九十]+)个月内",
+        text,
+    )
+    if rel:
+        delay = _to_int(rel[1]) if rel[1] else 0
+        months = _to_int(rel[2])
+        if delay is not None and months:
+            start = notice_day + timedelta(days=round(delay * 1.45) + (1 if delay else 0))
+            end = start + timedelta(days=months * 31)
+            return start, end
+    return None
+
+
+def parse_reduction_pct(text):
+    """Extract maximum planned reduction percentage of total share capital."""
+    # Remove regulatory boilerplate about 90-day limits (e.g. 1% bidding / 2% block trade).
+    cleaned = re.sub(r"[^。；]*?(?:任意)?连续90(?:个)?(?:自然)?日[^。；]*[。；]?", "", text)
+    patterns = (
+        r"(?:计划减持比例|拟减持比例|减持比例)[^\d%]{0,12}(\d+(?:\.\d+)?)%",
+        r"(?:拟减持|计划减持|减持(?:本公司|公司)?股份(?:合计)?|合计减持(?:本公司|公司)?股份)[^。；]{0,60}?"
+        r"(?:不超过|不高于|比例(?:为)?|总股本(?:比例)?(?:的)?|股份总数(?:的)?)[^\d%]{0,8}(\d+(?:\.\d+)?)%",
+        r"(?:不超过|不高于)(?:公司|本公司)?(?:总股本|股份总数)(?:比例)?(?:的)?(\d+(?:\.\d+)?)%",
+        r"不超过[\d,.]+万?股[^\d%]{0,20}?(\d+(?:\.\d+)?)%",
+    )
+    values = []
+    for pat in patterns:
+        for match in re.finditer(pat, cleaned):
+            val = float(match[1])
+            if 0 < val <= 50:
+                values.append(val)
+    return max(values) if values else None
+
+
+def parse_unlock_date(text, notice_day):
+    """Extract the restricted-share unlock listing date."""
+    pat = r"(?:上市流通日期?|解除限售日期?|解禁日期?)[^。；\n]{0,20}?(20\d{2})[年/-](\d{1,2})[月/-](\d{1,2})日?"
+    for match in re.finditer(pat, text):
+        try:
+            unlock_day = date(int(match[1]), int(match[2]), int(match[3]))
+        except ValueError:
+            continue
+        if notice_day - timedelta(days=5) <= unlock_day <= notice_day + timedelta(days=30):
+            return unlock_day
+    return None
+
+
+def parse_unlock_pct(text):
+    """Extract unlocked shares as a percentage of total share capital."""
+    patterns = (
+        r"本次(?:申请)?(?:解除限售|上市流通|解禁)[^。；]{0,80}?占(?:公司|本公司)?(?:总股本|股份总数)(?:比例)?(?:的|为)?[^\d%]{0,6}(\d+(?:\.\d+)?)%",
+        r"(?:解除限售|上市流通)(?:股份)?(?:数量|总数)[^。；]{0,60}?占(?:公司|本公司)?(?:总股本|股份总数)(?:比例)?(?:的|为)?[^\d%]{0,6}(\d+(?:\.\d+)?)%",
+        r"本次(?:解除限售|上市流通|解禁)[^。；]{0,60}?比例(?:为|约)?[^\d%]{0,6}(\d+(?:\.\d+)?)%",
+    )
+    values = []
+    for pat in patterns:
+        for match in re.finditer(pat, text):
+            val = float(match[1])
+            if 0 < val <= 100:
+                values.append(val)
+    return max(values) if values else None
+
+
+def evaluate_stock(code, name, notices, today, fetch_content=content):
+    """Return a list of active major negative risk dicts for one stock."""
+    risks = []
+    if name and "ST" in name.upper():
+        risks.append(dict(kind="风险警示", day=str(today), detail="ST / *ST 风险警示标的"))
+
+    ordered = sorted(notices, key=lambda n: n["day"], reverse=True)
+
+    # 1. Active CSRC investigation (not yet concluded)
+    done_inv_days = [n["day"] for n in ordered if INVESTIGATION_DONE.search(n["title"])]
+    latest_inv_done = max(done_inv_days, default="")
+    for n in ordered:
+        if INVESTIGATION.search(n["title"]) and not INVESTIGATION_DONE.search(n["title"]):
+            if n["day"] > latest_inv_done:
+                risks.append(dict(kind="立案调查", day=n["day"], title=n["title"],
+                                  detail=f"{n['day']} 证监会立案调查"))
+                break
+
+    # 2. Recent administrative penalty (within 90 days)
+    penalty_cutoff = str(today - timedelta(days=90))
+    for n in ordered:
+        if n["day"] >= penalty_cutoff and PENALTY.search(n["title"]):
+            risks.append(dict(kind="行政处罚", day=n["day"], title=n["title"],
+                              detail=f"{n['day']} 收到行政处罚告知/决定"))
+            break
+
+    # 3. Delisting / risk warning / bankruptcy restructuring
+    for n in ordered:
+        title = n["title"]
+        if SEVERE_RISK.search(title) and not SEVERE_IGNORE.search(title):
+            short = title.split(":", 1)[-1]
+            risks.append(dict(kind="重大风险", day=n["day"], title=title,
+                              detail=f"{n['day']} {short}"))
+            break
+
+    # 4. Large-scale shareholding reduction active or starting within the next 1 month
+    done_red_days = [n["day"] for n in ordered if REDUCTION_DONE.search(n["title"])]
+    latest_red_done = max(done_red_days, default="")
+    horizon = today + timedelta(days=REDUCTION_HORIZON_DAYS)
+    for n in ordered:
+        title = n["title"]
+        if not REDUCTION_PLAN.search(title) or REDUCTION_IGNORE.search(title):
+            continue
+        if n["day"] <= latest_red_done:
+            continue
+        try:
+            text = fetch_content(code, n)
+        except Exception:
+            continue
+        window = parse_reduction_window(text, date.fromisoformat(n["day"]))
+        pct = parse_reduction_pct(text)
+        if not window or pct is None:
+            continue
+        start, end = window
+        if end >= today and start <= horizon and pct >= REDUCTION_MIN_PCT:
+            risks.append(dict(
+                kind="大规模减持",
+                day=n["day"],
+                title=title,
+                pct=pct,
+                start=str(start),
+                end=str(end),
+                detail=f"减持计划 {pct:g}%（{start} 至 {end}）",
+            ))
+            break
+
+    # 5. Restricted-share unlock: within +/-30 days of unlock listing date or unlock notice date
+    unlock_notice_cutoff = str(today - timedelta(days=UNLOCK_WINDOW_DAYS + 35))
+    for n in ordered:
+        if n["day"] < unlock_notice_cutoff:
+            break
+        title = n["title"]
+        if not UNLOCK_TITLE.search(title) or UNLOCK_IGNORE.search(title):
+            continue
+        notice_day = date.fromisoformat(n["day"])
+        unlock_day = None
+        pct = None
+        try:
+            text = fetch_content(code, n)
+            unlock_day = parse_unlock_date(text, notice_day)
+            pct = parse_unlock_pct(text)
+        except Exception:
+            pass
+        near_notice = abs((today - notice_day).days) <= UNLOCK_WINDOW_DAYS
+        near_unlock = unlock_day is not None and abs((today - unlock_day).days) <= UNLOCK_WINDOW_DAYS
+        if near_notice or near_unlock:
+            detail = f"解禁公告 {notice_day}"
+            if unlock_day:
+                detail += f" / 上市流通 {unlock_day}"
+            if pct is not None:
+                detail += f"（占总股本 {pct:g}%）"
+            risks.append(dict(
+                kind="限售股解禁",
+                day=str(unlock_day or notice_day),
+                notice_day=str(notice_day),
+                title=title,
+                pct=pct,
+                detail=detail,
+            ))
+            break
+
+    return risks
+
+
+def screen_risks(stocks, today):
+    """Evaluate major negative risks for a dict of {code: name}."""
+    if not stocks:
+        return {}
+    try:
+        by_code = announcements(list(stocks), today)
+    except Exception:
+        by_code = {code: [] for code in stocks}
+
+    def check(item):
+        code, name = item
+        return code, evaluate_stock(code, name, by_code.get(code, []), today)
+
+    with ThreadPoolExecutor(4) as pool:
+        return dict(pool.map(check, stocks.items()))
+

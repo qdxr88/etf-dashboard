@@ -398,15 +398,16 @@ def intraday_prices(code, cutoff, *, require_cutoff=True, lookback_days=5, limit
     return frame[frame["day"].isin(days)]
 
 
-def tencent_daily(code, *, adjusted, cutoff=None):
+def tencent_daily(code, *, adjusted, cutoff=None, with_volume=False, count=430):
     import pandas as pd
     import requests
 
-    symbol = ("sh" if code.startswith("5") else "sz") + code
+    symbol = ("sh" if code.startswith(("5", "6")) else
+              "bj" if code.startswith(("4", "8", "92")) else "sz") + code
     end = (cutoff + timedelta(days=1)).isoformat() if cutoff else ""
     response = requests.get(
         "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
-        params={"param": f"{symbol},day,,{end},430,{'qfq' if adjusted else ''}"}, timeout=10,
+        params={"param": f"{symbol},day,,{end},{count},{'qfq' if adjusted else ''}"}, timeout=10,
     )
     response.raise_for_status()
     data = (response.json().get("data") or {}).get(symbol) or {}
@@ -414,9 +415,12 @@ def tencent_daily(code, *, adjusted, cutoff=None):
     bars = (data.get("qfqday") if adjusted else None) or data.get("day")
     if not bars:
         raise ValueError("腾讯财经未返回所需日线")
-    frame = pd.DataFrame([bar[:5] for bar in bars], columns=["日期", "开盘", "收盘", "最高", "最低"])
+    columns = ["日期", "开盘", "收盘", "最高", "最低"]
+    if with_volume:
+        columns.append("成交量")
+    frame = pd.DataFrame([bar[:len(columns)] for bar in bars], columns=columns)
     frame["日期"] = pd.to_datetime(frame["日期"], errors="coerce")
-    for column in ("开盘", "收盘", "最高", "最低"):
+    for column in columns[1:]:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     return frame.dropna().drop_duplicates("日期", keep="last").sort_values("日期")
 
@@ -547,7 +551,36 @@ def macd_row_class(directions):
     return ""
 
 
+def closing_volume(bars, cutoff, price):
+    """Compare complete daily volumes only after the closing price is confirmed."""
+    last = bars[-5:]
+    if (len(last) != 5 or [b["day"] for b in last] != sorted({b["day"] for b in last})
+            or last[-1]["day"] != str(cutoff) or abs(float(last[-1]["close"]) - price) > 0.0001):
+        return None
+    amounts = [float(b["volume"]) for b in last]
+    if not all(0 < n < float("inf") for n in amounts):
+        return None
+    return (amounts[-1] / mean(amounts[:-1]), "15:00",
+            (amounts[-2] / amounts[-3] - 1) * 100, (amounts[-1] / amounts[-2] - 1) * 100)
+
+
 def volume_snapshot(code, row, cutoff, frame=None):
+    value = minute_volume(code, row, cutoff, frame)
+    now = datetime.now(CHINA_TIME)
+    if value or cutoff > now.date() or (cutoff == now.date() and now.hour < 15):
+        return value
+    import requests
+    try:
+        symbol = ("sh" if code.startswith("5") else "sz") + code
+        r = requests.get("https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData",
+                         params=dict(symbol=symbol, scale=240, ma="no", datalen=10), timeout=10)
+        r.raise_for_status()
+        return closing_volume([b for b in r.json() if b["day"] <= str(cutoff)], cutoff, row["收盘"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def minute_volume(code, row, cutoff, frame=None):
     """Compare completed five-minute bars with the same slots on the prior four days."""
     try:
         if frame is None:
@@ -643,6 +676,14 @@ MACD_SORT_CONTROL = (
 MACD_CROSS_HEADERS = ("30 分钟", "60 分钟", "日线")
 
 
+def stock_view():
+    return Path(__file__).with_name("stock_view.html").read_text(encoding="utf8")
+
+
+def duckhead_view():
+    return Path(__file__).with_name("duckhead_view.html").read_text(encoding="utf8")
+
+
 DASHBOARD = """<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -653,7 +694,11 @@ DASHBOARD = """<!doctype html>
 :root{color-scheme:dark;--bg:#0b1218;--panel:#131e27;--line:#273640;--text:#edf2f4;--muted:#a6b7c2;--accent:#81dfcf;--up:#ff9694;--down:#81dfad}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif}
-main{max-width:1450px;margin:auto;padding:38px clamp(14px,4vw,54px) 64px}
+main{width:100%;margin:auto;padding:38px clamp(10px,2vw,48px) 64px}
+.market-tabs{display:flex;gap:4px;width:fit-content;padding:4px;margin-bottom:24px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.market-tabs a{padding:6px 26px;border-radius:6px;text-decoration:none;color:var(--muted);font-weight:600}
+.market-tabs a:hover{color:var(--text)}
+.market-tabs a[aria-current]{background:var(--accent);color:var(--bg)}
 header{display:flex;justify-content:space-between;align-items:end;gap:20px;padding:0 0 24px;border-bottom:1px solid var(--line)}
 .refreshBar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:10px}
 #refresh{background:var(--accent);color:var(--bg);border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
@@ -699,6 +744,14 @@ details{padding:12px 16px;margin-top:16px} details p{margin-top:8px} summary{cur
 </head>
 <body>
 <main>
+<nav class="market-tabs" aria-label="切换市场">
+<a href="#etf" aria-current="page">ETF</a>
+<a href="#stocks">钱+体态选妃</a>
+<a href="#duckhead">纯体态选妃</a>
+</nav>
+__STOCK_VIEW__
+__DUCKHEAD_VIEW__
+<div id="etf-view">
 <header><h1>__PRODUCT__</h1><div><p>__DATE__ · __COUNT__ 只取得技术数据</p>
 <div class="refreshBar"><button id="refresh" type="button">↻ 刷新行情</button>
 <small role="status" id="refreshStatus">报告生成于 __UPDATED__</small></div></div></header>
@@ -725,8 +778,23 @@ __MACD_SORT__
 </details>
 __MODEL__
 </section>
+</div>
 </main>
 <script>
+function showMarket() {
+  const hash = location.hash;
+  const active = hash === '#stocks' ? '#stocks' : hash === '#duckhead' ? '#duckhead' : '#etf';
+  document.getElementById('stocks-view').hidden = active !== '#stocks';
+  const duck = document.getElementById('duckhead-view');
+  if (duck) duck.hidden = active !== '#duckhead';
+  document.getElementById('etf-view').hidden = active !== '#etf';
+  for (const link of document.querySelectorAll('.market-tabs a')) {
+    if (link.hash === active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
+window.addEventListener('hashchange', showMarket);
+showMarket();
 const query = document.querySelector('#query');
 const pattern = document.querySelector('#pattern');
 const status = document.querySelector('#status');
@@ -931,7 +999,7 @@ def format_rzye(value, *, signed=False):
 
 def margin_dashboard_cells(info):
     if not info:
-        empty = '<td class="muted" title="非两融标的或暂无数据">—</td>'
+        empty = '<td class="muted" title="未获取到该基金的融资明细">暂无数据</td>'
         return empty + empty, None, None
     change = info.get("change_pct")
     change_amt = info.get("change_amt")
@@ -1003,12 +1071,7 @@ def dashboard_row(code, row, volume, signals, reversal, divergences=None, margin
             f'<small>{code}</small></td>{cells}</tr>')
 
 
-def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alerts, reversals, summary, frames=None, daily=None, margins=None):
-    by_code = {row["代码"]: row for row in rows}
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        tasks = {code: executor.submit(volume_snapshot, code, row, cutoff, frames[code] if frames is not None else None) for code, row in by_code.items()}
-        volumes = {code: task.result() for code, task in tasks.items()}
-
+def ranking_cards(rows, cutoff, volumes):
     focus = []
     for sign, tone, title in ((1, "up", "涨幅前五"), (-1, "down", "跌幅前五")):
         eligible = [r for r in rows if r["行情日期"] == str(cutoff) and (r["1日涨跌%"] or 0) * sign > 0]
@@ -1025,6 +1088,17 @@ def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alert
         if not leaders:
             focus.append('<p class="muted">暂无符合条件的当日行情</p>')
         focus.append('</div></section>')
+    return focus
+
+
+def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alerts, reversals, summary, frames=None, daily=None, margins=None, volumes=None):
+    by_code = {row["代码"]: row for row in rows}
+    if volumes is None:
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            tasks = {code: executor.submit(volume_snapshot, code, row, cutoff, frames[code] if frames is not None else None) for code, row in by_code.items()}
+            volumes = {code: task.result() for code, task in tasks.items()}
+
+    focus = ranking_cards(rows, cutoff, volumes)
     order = codes
     by_signal = dict(macd_alerts)
     divs = {}
@@ -1067,6 +1141,7 @@ def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alert
         document = etf_history.enrich(document, cutoff)
     else:
         document = document.replace("__STUDY__", "").replace("__CANDLES__", "")
+    document = document.replace("__STOCK_VIEW__", stock_view()).replace("__DUCKHEAD_VIEW__", duckhead_view())
     path.write_text(document, encoding="utf-8")
 
 
@@ -1259,6 +1334,8 @@ def main():
     parser.add_argument("--source", choices=tuple(SOURCE_LABELS),
                         help="ETF 日线均为前复权，默认腾讯财经，盘中模式默认 Tushare")
     parser.add_argument("--no-ai", action="store_true", help="只生成指标报告")
+    parser.add_argument("--require-current", action="store_true",
+                        help="看板刷新时仅接受当日完整行情")
     parser.add_argument("--output", type=Path, default=Path("etf_report.md"))
     parser.add_argument("--html", type=Path, metavar="路径", help="同时生成 ETF 技术对比 HTML 看板")
     parser.add_argument("--realtime", action="store_true",
@@ -1416,6 +1493,16 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
         except Exception as error:
             failures.append(f"- {code} {WATCHLIST[code]}：{error}")
 
+    if args.require_current and (not rows or failures or any(
+            row["行情日期"] != str(cutoff) or row["1日涨跌%"] is None
+            for row in rows)):
+        print("当日行情尚未齐全，保留上一份报告", flush=True)
+        return 2
+
+    if args.source == "tencent" and rows and not args.as_of:
+        # Use one observed trading date across rankings, volume and intraday signals.
+        cutoff = date.fromisoformat(max(row["行情日期"] for row in rows))
+
     macd_alerts, reversals = intraday_report_data(
         codes, rows, cutoff, datetime.now(CHINA_TIME), adjustments, adjusted_daily, frames,
     )
@@ -1424,7 +1511,7 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
         for label in ("高开低走", "低开高走", "未见反转")
     }
     summary = ("自选 ETF · " + " · ".join(f"{label} {count} 只" for label, count in reversal_counts.items())
-               + f" · 待行情 {len(codes) - sum(reversal_counts.values())} 只")
+               + f" · 缺少盘中走势 {len(codes) - sum(reversal_counts.values())} 只")
     if frames is not None:
         missing = "、".join(c for c in codes if c not in quotes)
         summary = f"SXData · 当日分钟行情 {len(quotes)}/{len(codes)}" + (f" · 仅日线 {missing}" if missing else "") + " · " + summary
@@ -1553,6 +1640,12 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
     args.output.write_text("\n".join(report) + "\n", encoding="utf-8")
     print(f"报告：{args.output.resolve()}。行情成功 {len(rows)} 只，失败 {len(failures)} 只。")
     if args.html:
+        if args.source == "tencent" and rows:
+            try:
+                from public_margin import margin_summary
+                margins = margin_summary(cutoff, tuple(WATCHLIST))
+            except Exception as error:
+                logging.warning("公开融资明细暂不可用（%s）", type(error).__name__)
         write_html_report(args.html, codes, rows, cutoff, model_lines, market, macd_alerts, reversals, summary, frames, adjusted_daily, margins)
         print(f"HTML：{args.html.resolve()}。")
     return 1 if failures or model_failed or (args.realtime and frames is None and market is None) else 0

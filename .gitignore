@@ -2,7 +2,6 @@
 /.openai-key
 
 /.sxdata-token
-/.sx-cache/
 __pycache__/
 *.py[cod]
 .env
@@ -11,7 +10,5 @@ __pycache__/
 .*-token
 .*-key
 /.report-*
-/etf_report*.md
-/etf_report*.html
 *.log
 *.zip

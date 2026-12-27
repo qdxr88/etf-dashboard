@@ -1,0 +1,730 @@
+"""Daily main inflow screens sharing daily stock prices."""
+import json
+import math
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
+from itertools import groupby
+from pathlib import Path
+from threading import Lock, Thread
+
+import pandas as pd
+import requests
+
+import sxfeed
+import flow_history
+import stock_risks
+from stock_patterns import BOTTOM_START, match_patterns
+from divergence import divergence
+from etf_analysis import CHINA_TIME, macd_lines, tencent_daily
+
+ROOT = Path(__file__).resolve().parent
+CACHE = ROOT / ".sx-cache" / "stocks"
+REPORT = CACHE / "screen.json"
+POOL = CACHE / "pool.json"
+PROFILE_CACHE = CACHE / "profiles.json"
+profile_lock = Lock()
+profile_attempt = 0
+RANK_LIMIT = flow_history.RANK_LIMIT
+MONTH_GAIN_LIMIT = 35
+MIN_MARKET_CAP = 50
+MIN_FLOAT_CAP = 50
+MAX_MARKET_CAP = 3000
+SUPPORT = "历史支撑位"
+lock = Lock()
+error = ""
+last_attempt = 0
+prices = ["open", "close", "high", "low"]
+
+
+def save(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False), encoding="utf8")
+    tmp.replace(path)
+
+
+def ranking(days):
+    # Niuniugu caps each response at 100 even for larger pageSize requests.
+    rows = []
+    day = None
+    for offset in range(0, RANK_LIMIT, 100):
+        response = requests.post("https://niuniugu.cn/api/stock/flowRank", timeout=15,
+                                 json=dict(days=days, pageNum=offset // 100 + 1, pageSize=100,
+                                           orderBy="mainMoney", order="desc"))
+        response.raise_for_status()
+        data = response.json()["data"]
+        page_day = date.fromisoformat(data["endDate"])
+        if data["actualDays"] != days or (day and day != page_day) or len(data["list"]) != 100:
+            raise ValueError("Inconsistent flow ranking pages")
+        day = page_day
+        rows.extend(data["list"][:RANK_LIMIT-offset])
+    if (len({r["stockNo"] for r in rows}) != RANK_LIMIT or
+            any(a["mainMoney"] < b["mainMoney"] for a,b in zip(rows, rows[1:])) or
+            not all(re.fullmatch(r"[0-9]{6}", r["stockNo"]) for r in rows)):
+        raise ValueError("Incomplete flow ranking")
+    return day, rows
+
+
+def public_industries(codes):
+    result = {}
+    for i in range(0, len(codes), 50):
+        ids = [("1." if c.startswith("6") else "0.") + c for c in codes[i:i+50]]
+        for attempt in range(3):
+            try:
+                r = requests.get("https://push2.eastmoney.com/api/qt/ulist.np/get", timeout=8,
+                                 params=dict(secids=",".join(ids), fields="f12,f14,f100"))
+                result.update({s["f12"]: s.get("f100") for s in r.json()["data"]["diff"]})
+                break
+            except (requests.RequestException, KeyError, TypeError, ValueError):
+                time.sleep(attempt + 1)
+    return result
+
+
+def company_industry(code):
+    symbol = ("SH" if code.startswith("6") else "SZ" if code.startswith(("0","3")) else "BJ") + code
+    try:
+        r = requests.get("https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax",
+                         params={"code": symbol}, timeout=8)
+        return r.json()["jbzl"][0]["EM2016"].split("-")[-1]
+    except (requests.RequestException, KeyError, TypeError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def niuniugu_frame(code, day, start):
+    response = requests.post("https://niuniugu.cn/api/stock/detail", json={"code": code}, timeout=12)
+    response.raise_for_status()
+    data = response.json()["data"]
+    if data["basic"]["stockNo"] != code:
+        raise ValueError("Wrong stock")
+    frame = pd.DataFrame(data["kline"]).set_index("tradingDate").sort_index()
+    frame.index = pd.to_datetime(frame.index)
+    return frame.loc[str(start):str(day)]
+
+
+def niuniugu_daily(code, day, start):
+    frame = niuniugu_frame(code, day, start)
+    raw = frame[prices].astype(float)
+    # The reported change uses the ex-rights reference close. Chain those
+    # reference prices backwards to express historical bars in today's units.
+    reference = (raw.close - frame.rangeM.astype(float)).round(2)
+    ratio = reference.shift(-1) / raw.close
+    ratio.iloc[-1] = 1
+    if ratio.isna().any() or (ratio <= 0).any():
+        raise ValueError("Missing reference prices")
+    return raw, raw.mul(ratio[::-1].cumprod()[::-1], axis=0), frame["tradingV"]
+
+
+def positive_daily_values(series):
+    return {dt.date().isoformat(): float(v) for dt, v in series.dropna().items() if float(v) > 0}
+
+
+def sina_daily(code, day, start):
+    exchange = "sh" if code.startswith("6") else "sz" if code.startswith(("0","3")) else "bj"
+    symbol = exchange + code
+    resp = requests.get("https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData",
+                        params=dict(symbol=symbol, scale=240, ma="no", datalen=800), timeout=10)
+    resp.raise_for_status()
+    bars = pd.DataFrame(resp.json()).set_index("day").sort_index()
+    bars.index = pd.to_datetime(bars.index)
+    bars = bars.loc[str(start):str(day)]
+    if bars.empty or bars.index[-1].date() != day:
+        raise ValueError("Missing Sina daily prices")
+    resp = requests.get(f"https://finance.sina.com.cn/realstock/company/{symbol}/qfq.js", timeout=10)
+    resp.raise_for_status()
+    data, _ = json.JSONDecoder().raw_decode(resp.text.partition("=")[2].lstrip())
+    factors = pd.Series({pd.Timestamp(r["d"]): float(r["f"]) for r in data["data"]}).sort_index()
+    factors = factors.reindex(bars.index, method="ffill")
+    if factors.isna().any() or (factors <= 0).any():
+        raise ValueError("Missing Sina factors")
+    raw = bars[prices].astype(float)
+    return raw, raw.mul(factors.iloc[-1] / factors, axis=0), bars.volume.astype(float) / 100
+
+
+def download(code, day, start, relay):
+    source = "SXData" if relay else "腾讯财经"
+    if relay:
+        exchange = "SH" if code.startswith("6") else "SZ" if code.startswith(("0","3")) else "BJ"
+        params = dict(ts_code=f"{code}.{exchange}", start_date=start.strftime("%Y%m%d"),
+                      end_date=day.strftime("%Y%m%d"))
+        raw = sxfeed.api("daily", **params).sort_values("trade_date")
+        factors = sxfeed.api("adj_factor", **params).set_index("trade_date").adj_factor
+        frame = raw.set_index("trade_date")[prices].astype(float)
+        factor = factors.reindex(frame.index).astype(float)
+        if factor.isna().any() or (factor <= 0).any():
+            raise ValueError("Missing adjustment factor")
+        adjusted = frame.mul(factor / factor.iloc[-1], axis=0)
+        frame.index = adjusted.index = pd.to_datetime(frame.index)
+        volume = pd.Series(raw["vol"].to_numpy(), index=frame.index)
+    else:
+        adjusted = None
+        if not code.startswith(("4", "8", "92")):
+            try:
+                quotes = tencent_daily(code, adjusted=True, cutoff=day, with_volume=True, count=800).set_index("日期")
+                volume = quotes.pop("成交量")
+                quotes.columns = prices
+                quotes = quotes.loc[str(start):str(day)]
+                if not quotes.empty and quotes.index[-1].date() == day and (quotes > 0).all().all():
+                    adjusted = frame = quotes
+            except (requests.RequestException, ValueError, KeyError):
+                pass
+        if adjusted is None:
+            try:
+                source = "新浪财经"
+                frame, adjusted, volume = sina_daily(code, day, start)
+            except (requests.RequestException, ValueError, KeyError, TypeError, IndexError):
+                source = "牛牛股"
+                frame, adjusted, volume = niuniugu_daily(code, day, start)
+    bars = adjusted.loc[str(start):str(day)].dropna()
+    if bars.empty or (bars <= 0).any().any():
+        raise ValueError("Missing prices")
+    def records(df):
+        return [[idx.date().isoformat(), *values] for idx, *values in df.itertuples(name=None)]
+    data = dict(adjusted=records(bars), source=source, volume=positive_daily_values(volume.reindex(bars.index)),
+                history_start=str(start))
+    if relay or source in ("牛牛股", "新浪财经"):
+        data["raw"] = records(frame)
+    return data
+
+
+def latest_ratio(bars, series):
+    """Compare the latest session to the preceding five complete sessions."""
+    values = [series.get(bar[0]) for bar in bars[-6:]]
+    if len(values) != 6 or any(v is None or not math.isfinite(v) or v <= 0 for v in values):
+        return None
+    return 5 * values[-1] / math.fsum(values[:-1])
+
+
+def turnover_history(code, bars):
+    day = bars[-1][0]
+    path = CACHE / day / "turnover" / (code + ".json")
+    try:
+        if path.exists():
+            return json.loads(path.read_bytes())
+        frame = niuniugu_frame(code, day, bars[-6][0])
+        rates = positive_daily_values(frame["turnoverRate"])
+        if latest_ratio(bars, rates) is not None:
+            save(path, rates)
+        return rates
+    except (requests.RequestException, ValueError, TypeError, KeyError, OSError):
+        return {}
+
+
+def macd_contraction(close):
+    """Percentage contraction in the current positive daily MACD run."""
+    if len(close) < 35:
+        return None
+    dif, dea = macd_lines(close)
+    gap = (dif - dea).tail(10)
+    if dea.iloc[-1] <= 0 or not gap.tail(5).gt(0).all():
+        return None
+    changes = gap.diff().tail(4)
+    if changes.iloc[-1] >= 0 or changes.lt(0).sum() < 3:
+        return None
+    # A new golden cross starts a new run. Ignore peaks before it.
+    peak = gap.iloc[-1]
+    for value in reversed(gap.to_list()):
+        if value <= 0:
+            break
+        peak = max(peak, value)
+    return float(100 * (1 - gap.iloc[-1] / peak))
+
+
+def overhead_zone(bars, volume):
+    """Estimate prior congestion from daily closes, separating the subsequent dip."""
+    if len(bars) < 121:
+        return None
+    history = bars[-121:-21]
+    recent = bars[-21:-1]
+    previous = recent[-1][2]
+    close, high = bars[-1][2:4]
+    if high <= previous:
+        return None
+    trough = min(bar[2] for bar in recent)
+    # Assign each session's volume to its adjusted close, not to today's price.
+    points = sorted((bar[2], volume.get(bar[0]) or 0) for bar in history)
+    if any(not math.isfinite(v) or v <= 0 for _, v in points):
+        return None
+    total = math.fsum(v for _, v in points)
+    best = None
+    for i, (lower, _) in enumerate(points):
+        if lower <= previous or trough > lower * .90 or high < lower * .97:
+            continue
+        if i and lower == points[i-1][0]:
+            continue
+        band = [(p, v) for p, v in points[i:] if p <= lower * 1.12]
+        if len(band) < 20 or close > band[-1][0]:
+            continue
+        share = 100 * math.fsum(v for _, v in band) / total
+        if share >= 30 and (best is None or share > best["share"]):
+            best = dict(lower=lower, upper=band[-1][0], sessions=len(band), share=share)
+    return best
+
+
+def special_high_retests(bars):
+    """Group consecutive visits to the top 2% of the 20-session high."""
+    if len(bars) < 20:
+        return None
+    highs = [int((Decimal(str(bar[3])) * 100).to_integral_value(rounding=ROUND_HALF_UP))
+             for bar in bars[-20:]]
+    peak = max(highs)
+    digits = str(peak)
+    if peak % 100 == 0:
+        kind = "整元价"
+    elif digits[:len(digits)//2] * 2 == digits:
+        kind = "重复数字"
+    elif digits == digits[::-1]:
+        kind = "对称数字"
+    else:
+        return None
+    visits = [max(group) / 100 for near, group in
+              groupby(highs, key=lambda high: high * 100 >= peak * 98) if near]
+    if len(visits) >= 3:
+        return dict(kind=kind, peak=peak / 100, highs=visits)
+    return None
+
+
+def recent_double_top(bars):
+    """Flag a recent second peak after a pullback, before a neckline break is required."""
+    # Ten leading sessions, up to 40 between peaks, and up to five for confirmation.
+    window = bars[-56:]
+    highs = [bar[3] for bar in window]
+    end = len(window) - 1
+    for age in range(1, 6):
+        right = end - age
+        if right < 15:  # Need ten sessions before peak one and five between peaks.
+            break
+        second = highs[right]
+        if second < max(highs[right-2:right]) or max(highs[right+1:]) >= second:
+            continue
+        for distance in range(5, 41):
+            left = right - distance
+            if left < 10:
+                break
+            first = highs[left]
+            lower, upper = sorted((first, second))
+            if lower < .97 * upper or window[-1][2] > .98 * lower:
+                continue
+            if first < max(highs[left-10:left+3]) or max(highs[left+1:right]) > upper:
+                continue
+            # Ignore the candles immediately beside either peak when measuring the valley.
+            valley = min(bar[4] for bar in window[left+2:right-1])
+            if valley <= .92 * lower:
+                return dict(first=first, second=second, valley=valley,
+                            first_day=window[left][0], second_day=window[right][0])
+    return None
+
+
+def historical_support(df):
+    """Match today's close against previously tested swing lows, excluding today."""
+    day = pd.Timestamp(df.day.iloc[-1])
+    start = (day - pd.DateOffset(years=3)).date().isoformat()
+    history = df.iloc[:-1]
+    history = history[history.day >= start]
+    if len(history) < 120:
+        return None
+    price = float(df.close.iloc[-1])
+    percentile = float((history.close <= price).mean()) * 100
+    if percentile > 10:
+        return None
+    # A trough is only eligible after a rebound and ten sessions of history.
+    low = history.low
+    rebound = history.close.iloc[::-1].cummax().iloc[::-1].shift(-1)
+    distance = price / low - 1
+    eligible = (low.eq(low.rolling(11, center=True).min()) &
+                (rebound >= low * 1.05) & (distance.abs() <= .03 + 1e-10))
+    candidates = distance.where(eligible).iloc[:-9].dropna()
+    if candidates.empty:
+        return None
+    index = candidates.abs().idxmin()
+    return dict(day=history.day.loc[index], price=float(low.loc[index]),
+                distance=float(distance.loc[index])*100, percentile=percentile,
+                sessions=len(history))
+
+
+def signals(bars, volume, code):
+    df = pd.DataFrame(bars, columns=["day", *prices])
+    close = df.close
+    price = float(close.iloc[-1])
+    result = dict(price=price, count=len(df), date=df.day.iloc[-1], volume_ratio=latest_ratio(bars, volume),
+                  opening=df.open.iloc[-1], high=df.high.iloc[-1], low=df.low.iloc[-1])
+    result["special_high"] = special_high_retests(bars)
+    result["double_top"] = recent_double_top(bars)
+    if (result["volume_ratio"] or 0) >= 3:
+        result["overhead_zone"] = overhead_zone(bars, volume)
+    if len(df) >= 6:
+        result["week"] = 100 * (price / close.iloc[-6] - 1)
+    if len(df) >= 7:
+        result["prior_week"] = 100 * (close.iloc[-2] / close.iloc[-7] - 1)
+    if len(df) >= 11:
+        result["gain"] = 100 * (price / close.iloc[-11] - 1)
+    if len(df) >= 21:
+        result["gain20"] = 100 * (price / close.iloc[-21] - 1)
+        result["macd_contraction"] = macd_contraction(close)
+    if len(df) >= 22:
+        # The run-up must precede the candle, even when it closes lower.
+        result["prior_gain20"] = 100 * (close.iloc[-2] / close.iloc[-22] - 1)
+        result["high20"] = float(df.high.tail(20).max())
+    if (close.tail(11).pct_change() > .05 + 1e-10).any():
+        result["hot"] = True
+    elif len(df) >= 11:
+        result["hot"] = False
+    if len(df) >= 41:
+        result["bottom"] = bool(divergence(close).iloc[-1] == 1)
+    if len(df) >= 61:
+        result["gain60"] = 100 * (price / close.iloc[-61] - 1)
+        result["high60"] = float(df.high.tail(60).max())
+        cutoff = (pd.Timestamp(result["date"]) - pd.DateOffset(years=3)).date().isoformat()
+        result["percentile"] = 100 * float((close[df.day >= cutoff] <= price).mean())
+    result["patterns"], result["weekly"] = match_patterns(df, volume, code)
+    result["support"] = historical_support(df)
+    if result["support"]:
+        result["patterns"].append(SUPPORT)
+    return result
+
+
+def check_turnover(row, bars, code):
+    # Only fetch turnover for candidates with a run-up before today's session.
+    if row.get("patterns") and row.get("prior_week", 0) >= 10 - 1e-10:
+        rates = turnover_history(code, bars)
+        row["turnover"] = rates.get(row["date"])
+        row["turnover_ratio"] = latest_ratio(bars, rates)
+
+
+def high_upper_shadow(row):
+    if row.get("prior_gain20", 0) < 30 - 1e-10:
+        return False
+    high, low = row["high"], row["low"]
+    top = max(row["opening"], row["price"])
+    body = abs(row["opening"] - row["price"])
+    shadow = high - top
+    # Use the full candle range as well as the body so tiny dojis don't qualify.
+    return bool(high >= .97 * row["high20"] - 1e-10 and
+                shadow >= max(.04 * top, 2 * body, .5 * (high - low)) - 1e-10)
+
+
+def apply_selection(row, day):
+    if row.get("date") != day:
+        row["patterns"] = []
+    # A 20% move can evaluate to 19.999999999999996 with floating-point prices.
+    row["volume_excluded"] = bool(row["patterns"] and row.get("gain", 0) >= 20 - 1e-10
+                                  and (row.get("volume_ratio") or 0) >= 3)
+    row["turnover_excluded"] = bool(row["patterns"] and row.get("prior_week", 0) >= 10 - 1e-10
+                                    and (row.get("turnover_ratio") or 0) >= 2 - 1e-10)
+    row["macd_excluded"] = bool(row["patterns"] and row.get("gain20", 0) >= 30 - 1e-10
+                                and (row.get("macd_contraction") or 0) >= 50 - 1e-10)
+    row["shadow_excluded"] = bool(row["patterns"] and high_upper_shadow(row))
+    row["month_excluded"] = bool(row["patterns"] and row.get("gain20", 0) >= MONTH_GAIN_LIMIT - 1e-10)
+    row["overhead_excluded"] = bool(row["patterns"] and row.get("overhead_zone")
+                                    and (row.get("volume_ratio") or 0) >= 3)
+    row["special_high_excluded"] = bool(row["patterns"] and row.get("special_high"))
+    row["double_top_excluded"] = bool(row["patterns"] and row.get("double_top"))
+    row["extended_excluded"] = bool(row["patterns"] and row.get("gain60", 0) >= 50 - 1e-10
+                                    and row["price"] >= .90 * row["high60"])
+    row["percentile_excluded"] = bool(row["patterns"] and row.get("percentile", 0) >= 80)
+    row["float_cap_excluded"] = bool(row["patterns"] and row.get("float_cap") is not None
+                                     and row["float_cap"] < MIN_FLOAT_CAP - 1e-10)
+    row["cap_excluded"] = bool(row["patterns"] and row.get("cap") is not None
+                               and (row["cap"] < MIN_MARKET_CAP - 1e-10
+                                    or row["cap"] >= MAX_MARKET_CAP - 1e-10))
+    row["st_excluded"] = bool(row["patterns"] and "ST" in str(row.get("name", "")).upper())
+    row["risk_excluded"] = bool(row["patterns"] and (row.get("risks") or row["st_excluded"]))
+    row["excluded"] = (row["volume_excluded"] or row["turnover_excluded"]
+                       or row["macd_excluded"] or row["shadow_excluded"] or row["month_excluded"]
+                       or row["overhead_excluded"] or row["special_high_excluded"]
+                       or row["double_top_excluded"] or row["extended_excluded"]
+                       or row["percentile_excluded"] or row["float_cap_excluded"]
+                       or row["cap_excluded"] or row["risk_excluded"])
+    row["pick"] = bool(row["patterns"]) and not row["excluded"]
+    row["bottom_alert"] = row["pick"] and BOTTOM_START in row["patterns"]
+    row["support_alert"] = row["pick"] and SUPPORT in row["patterns"]
+
+
+def load_pool():
+    if POOL.exists():
+        try:
+            data = json.loads(POOL.read_text(encoding="utf8"))
+            if isinstance(data, dict):
+                return data
+        except (ValueError, OSError):
+            pass
+    if REPORT.exists():
+        try:
+            report = json.loads(REPORT.read_text(encoding="utf8"))
+            day = report.get("day", "")
+            return {
+                r["code"]: dict(code=r["code"], name=r.get("name", r["code"]),
+                                entry_day=r.get("entry_day") or day)
+                for r in report.get("selected", [])
+                if r.get("code")
+            }
+        except (ValueError, OSError):
+            pass
+    return {}
+
+
+def save_pool(selected, day):
+    data = {
+        r["code"]: dict(code=r["code"], name=r.get("name", r["code"]),
+                        entry_day=r.get("entry_day") or day)
+        for r in selected
+    }
+    save(POOL, data)
+
+
+def selected_rows(daily, two, three=(), retained=(), pool=None, day=None):
+    selected = {}
+    for period, rows in [(1, daily), (2, two), (3, three)]:
+        for row in rows:
+            if not row["pick"]:
+                continue
+            item = selected.setdefault(row["code"], dict(row, periods=[], retained=False))
+            item["periods"].append(period)
+            item[f"flow{period}"] = row["flow"]
+            item["rank"] = min(item["rank"], row["rank"])
+    for row in retained:
+        if not row["pick"] or row["code"] in selected:
+            continue
+        selected[row["code"]] = dict(row, periods=[], retained=True)
+    for item in selected.values():
+        if pool is not None and item["code"] in pool:
+            item["entry_day"] = pool[item["code"]].get("entry_day") or day or item.get("date")
+        elif day:
+            item["entry_day"] = day
+    return sorted(selected.values(), key=lambda r: (-len(r["patterns"]), bool(r.get("retained")), r["rank"]))
+
+
+def company_profile(code):
+    market = "SH" if code.startswith("6") else "SZ" if code.startswith(("0", "3")) else "BJ"
+    try:
+        response = requests.get("https://emweb.securities.eastmoney.com/PC_HSF10/CoreConception/PageAjax",
+                                params={"code": market + code}, timeout=6)
+        response.raise_for_status()
+        data = response.json()
+        boards = [b["BOARD_NAME"] for b in data["ssbk"] if b["SECURITY_CODE"] == code and b.get("BOARD_NAME")]
+        if not boards:
+            return None
+        business = next((p["KEYWORD"] for p in data.get("hxtc") or []
+                         if p.get("MAINPOINT") == 3 and p.get("KEYWORD")), "")
+        return dict(business=business, boards=boards, fetched=time.time())
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def load_profiles():
+    return json.loads(PROFILE_CACHE.read_text(encoding="utf8")) if PROFILE_CACHE.exists() else {}
+
+
+def update_profiles(codes):
+    with profile_lock:
+        profiles = load_profiles()
+        with ThreadPoolExecutor(5) as pool:
+            for i, (code, profile) in enumerate(zip(codes, pool.map(company_profile, codes)), 1):
+                if profile:
+                    profiles[code] = profile
+                if i % 40 == 0:
+                    save(PROFILE_CACHE, profiles)
+        save(PROFILE_CACHE, profiles)
+
+
+def market_caps(day, codes):
+    """Tencent quote field 44 is circulating cap, field 45 is total cap (100 million CNY)."""
+    symbols = [("sh" if c.startswith("6") else "sz" if c.startswith(("0", "3")) else "bj") + c
+               for c in codes if re.fullmatch(r"[0-9]{6}", c)]
+    result = {}
+    for i in range(0, len(symbols), 60):
+        try:
+            response = requests.get("https://qt.gtimg.cn/q=" + ",".join(symbols[i:i+60]), timeout=6)
+            response.raise_for_status()
+        except requests.RequestException:
+            continue
+        for line in response.content.decode("gbk", errors="replace").split(";"):
+            fields = line.split("~")
+            if len(fields) <= 45 or fields[30][:8] != day.replace("-", "") or fields[2] not in codes:
+                continue
+            item = {}
+            for key, idx in (("float_cap", 44), ("cap", 45)):
+                try:
+                    value = float(fields[idx])
+                except ValueError:
+                    continue
+                if math.isfinite(value) and value > 0:
+                    item[key] = value
+            if item:
+                result[fields[2]] = item
+    return result
+
+
+def add_market_caps(report):
+    rows = [row for key in ("rows", "rows2", "rows3", "selected") for row in report[key]]
+    caps = market_caps(report["day"], dict.fromkeys(r["code"] for r in rows))
+    for row in rows:
+        info = caps.get(row["code"], {})
+        row["cap"] = info.get("cap")
+        row["float_cap"] = info.get("float_cap")
+
+
+def build():
+    day, daily = ranking(1)
+    end, three_day = ranking(3)
+    if day != end:
+        raise ValueError("Ranking dates differ")
+    two = flow_history.two_day(day, daily)
+    existing_pool = load_pool()
+    ranked_codes = dict.fromkeys(s["stockNo"] for s in daily + two + three_day)
+    retained_codes = [c for c in existing_pool if c not in ranked_codes]
+    codes = dict.fromkeys([*ranked_codes, *retained_codes])
+    start = (pd.Timestamp(day) - pd.DateOffset(years=3)).date()
+    relay = bool((ROOT / ".sxdata-token").exists() and
+                 (ROOT / ".sxdata-token").read_text(encoding="utf-8-sig").strip())
+    folder = CACHE / str(day) / ("sxdata" if relay else "tencent")
+    industries = {}
+    if relay:
+        try:
+            basic = sxfeed.api("stock_basic", list_status="L")
+            industries = dict(zip(basic.symbol, basic.industry.fillna("")))
+        except (RuntimeError, AttributeError):
+            pass
+
+    industries.update(public_industries([code for code in codes if not industries.get(code)
+                                         and not (folder / (code + ".json")).exists()]))
+
+    def one(code):
+        row = {}
+        path = folder / (code + ".json")
+        data = json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+        row["industry"] = industries.get(code) or data.get("industry") or company_industry(code)
+        original = data.copy()
+        try:
+            if (not data.get("adjusted") or data["adjusted"][-1][0] != str(day)
+                    or data.get("history_start") != str(start)
+                    or (not relay and data.get("source") == "牛牛股")):
+                try:
+                    data = download(code, day, start, relay)
+                except (RuntimeError, requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+                    if not data.get("adjusted"):
+                        raise
+            if not data.get("volume"):
+                try:
+                    if relay:
+                        data = download(code, day, start, relay)
+                    else:
+                        data["volume"] = positive_daily_values(niuniugu_frame(code, day, start)["tradingV"])
+                        data["volume_source"] = "牛牛股"
+                except (RuntimeError, requests.RequestException, ValueError, KeyError, TypeError):
+                    data["volume"] = {}
+            data["industry"] = row["industry"]
+            if data != original:
+                save(path, data)
+        except (RuntimeError, requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+            return row
+        row.update(signals(data["adjusted"], data["volume"], code))
+        if row["date"] == str(day):
+            check_turnover(row, data["adjusted"], code)
+        row["source"] = data.get("source", "SXData" if relay else "腾讯财经")
+        return row
+
+    with ThreadPoolExecutor(5) as pool:
+        metrics = dict(zip(codes, pool.map(one, codes)))
+
+    def screen(stocks):
+        rows = []
+        for rank, stock in enumerate(stocks, 1):
+            code = stock["stockNo"]
+            row = dict(rank=rank, code=code, name=stock["stockName"],
+                       flow=stock["mainMoney"]/1e8, price=stock.get("lastClose"))
+            row.update(metrics[code])
+            apply_selection(row, str(day))
+            rows.append(row)
+        return rows
+
+    rows, rows2, rows3 = screen(daily), screen(two), screen(three_day)
+    retained_rows = []
+    for code in retained_codes:
+        info = existing_pool[code]
+        row = dict(rank=RANK_LIMIT + 1, code=code, name=info.get("name", code), flow=None, price=None)
+        row.update(metrics[code])
+        apply_selection(row, str(day))
+        retained_rows.append(row)
+
+    all_rows = rows + rows2 + rows3 + retained_rows
+    caps = market_caps(str(day), dict.fromkeys(r["code"] for r in all_rows))
+    for row in all_rows:
+        info = caps.get(row["code"], {})
+        row["cap"] = info.get("cap")
+        row["float_cap"] = info.get("float_cap")
+        apply_selection(row, str(day))
+
+    candidates = {r["code"]: r["name"] for r in all_rows if r["pick"]}
+    risk_day = max(day, datetime.now(CHINA_TIME).date())
+    risk_map = stock_risks.screen_risks(candidates, risk_day)
+    for row in all_rows:
+        row["risks"] = risk_map.get(row["code"], [])
+        apply_selection(row, str(day))
+
+    selected = selected_rows(rows, rows2, rows3, retained_rows, pool=existing_pool, day=str(day))
+    save_pool(selected, str(day))
+    union = {r["code"]: r for r in all_rows}
+    scanned = [r for r in union.values() if r.get("date") == str(day)]
+    report = dict(day=str(day), rows=rows, rows2=rows2, rows3=rows3, relay=relay,
+                  selected=selected, scanned=len(scanned), universe=len(union),
+                  retained_count=sum(1 for r in selected if r.get("retained")),
+                  risk_excluded_count=len({r["code"] for r in union.values() if r.get("risk_excluded")}),
+                  weekly_count=sum(r.get("weekly") is not None for r in scanned),
+                  updated=datetime.now(CHINA_TIME).strftime("%Y-%m-%d %H:%M"))
+    save(REPORT, report)
+    return report
+
+
+def refresh():
+    global last_attempt, error
+    try:
+        build()
+        error = ""
+    except Exception:
+        error = "更新未完成，请检查榜单或行情连接。"
+    finally:
+        last_attempt = time.time()
+        lock.release()
+
+
+def refresh_due(report, now):
+    """True on a weekday if we passed 12:00 or 15:30 and the report predates that slot."""
+    if now.weekday() >= 5:
+        return False
+    today = now.strftime("%Y-%m-%d")
+    hhmm = now.strftime("%H:%M")
+    if hhmm >= "15:30":
+        slot = f"{today} 15:30"
+    elif hhmm >= "12:00":
+        slot = f"{today} 12:00"
+    else:
+        return False
+    return (report.get("updated") or "") < slot
+
+
+def snapshot(force=False):
+    global profile_attempt
+    report = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
+    codes = dict.fromkeys(r["code"] for key in ("rows", "rows2", "rows3", "selected") for r in report.get(key, []))
+    profiles = load_profiles()
+    report["profiles"] = {c: profiles[c] for c in codes if c in profiles}
+    if not profile_lock.locked() and time.time() - profile_attempt > 60:
+        pending = [c for c in codes if time.time() - profiles.get(c, {}).get("fetched", 0) > 7 * 86400]
+        if pending:
+            profile_attempt = time.time()
+            Thread(target=update_profiles, args=(pending,), daemon=True).start()
+    report["profiling"] = profile_lock.locked()
+    outdated = (not report or any(len(report.get(key, [])) != RANK_LIMIT for key in ("rows", "rows2", "rows3")))
+    due = refresh_due(report, datetime.now(CHINA_TIME))
+    if (force or ((outdated or due) and time.time() - last_attempt > 60)) and lock.acquire(False):
+        Thread(target=refresh, daemon=True).start()
+    return dict(report, busy=lock.locked(), error=error, progress=flow_history.progress)
+
+
+if __name__ == "__main__":
+    result = build()
+    print(result["day"], result["relay"], sum("count" in r for r in result["rows"]))
+

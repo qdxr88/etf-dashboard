@@ -1,5 +1,7 @@
 """Local dashboard for the default ETF watchlist."""
 import subprocess
+import json
+import re
 import sys
 import webbrowser
 import time
@@ -15,19 +17,99 @@ HOST = "%s:%d" % ADDRESS
 URL = "http://" + HOST
 busy = Lock()
 failed = False
+token_path = ROOT / ".sxdata-token"
+daily_mode = "--daily" in sys.argv or not (token_path.exists() and token_path.stat().st_size)
+ARCHIVE = ROOT / ".sx-cache" / "closing"
+
+
+def coverage(page):
+    """Read trading dates from quote cells, never from the report creation time."""
+    html = page.read_text(encoding="utf-8")
+    dates = re.findall(r'<td>\d+\.\d+<small>(\d{4}-\d\d-\d\d)', html)
+    fields = set()
+    for code, attrs in re.findall(r'<tr id="etf-(\d+)"([^>]*)>', html):
+        for key in re.findall(r'data-(ratio|voltrend|marginchg|marginratio)="', attrs):
+            fields.add((code, key))
+    return max(dates, default=""), len(dates), fields
+
+
+def save_close(page, day):
+    stamp, count, fields = coverage(page)
+    if stamp != day or not count:
+        return
+    ARCHIVE.mkdir(parents=True, exist_ok=True)
+    target = ARCHIVE / (day + ".html")
+    if target.exists():
+        _, old_count, old_fields = coverage(target)
+        if count < old_count or not old_fields.issubset(fields):
+            return
+    temp = target.with_suffix(".tmp")
+    temp.write_bytes(page.read_bytes())
+    temp.replace(target)
+
+
+def active_page():
+    current = ROOT / "etf_report.html"
+    latest = max(ARCHIVE.glob("????-??-??.html"), default=None)
+    if latest is None or not current.exists():
+        return latest or current
+    day, count, fields = coverage(current)
+    if day < latest.stem:
+        return latest
+    if day == latest.stem:
+        _, saved_count, saved_fields = coverage(latest)
+        if count < saved_count or not saved_fields.issubset(fields):
+            return latest
+    return current
+
+
+def version_of(page):
+    return f"{page.stem}-{page.stat().st_mtime_ns}"
+
+
+def refresh_window(now):
+    return now.weekday() < 5 and "09:15" <= now.strftime("%H:%M") <= "15:05"
+
+
+def stock_scheduled(now):
+    """Refresh stock screen twice per trading day: 12:00 (midday) and 15:30 (post-close)."""
+    return now.weekday() < 5 and now.strftime("%H:%M") in {"12:00", "15:30"}
+
+
+def scheduled(now, first=False):
+    if not refresh_window(now):
+        return False
+    if first or now.strftime("%H:%M") in {"09:15", "11:30", "15:00", "15:05"}:
+        return True
+    if daily_mode:
+        return in_trading_session(now) and now.minute % 15 == 0
+    return in_trading_session(now) or now.strftime("%H:%M") in {"11:31", "15:01"}
 
 
 def refresh():
     global failed
+    start = datetime.now(CHINA_TIME)
+    if not refresh_window(start):
+        return
     failed = True
     md = ROOT / f".report-{uuid4().hex}.md"
     html = md.with_suffix(".html")
     try:
-        subprocess.run([sys.executable, "etf_analysis.py", "--source", "sxdata", "--no-ai",
-                        "--output", str(md), "--html", str(html)],
+        source = "tencent" if daily_mode else "sxdata"
+        subprocess.run([sys.executable, "etf_analysis.py", "--source", source, "--no-ai",
+                        "--require-current", "--output", str(md), "--html", str(html)],
                        cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+        if datetime.now(CHINA_TIME).date() != start.date():
+            return
+        if start.hour >= 15:
+            save_close(html, start.date().isoformat())
         for report in (md, html):
             report.replace(ROOT / ("etf_report" + report.suffix))
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 2:
+            raise
+        print("当日行情未齐，保留上次数据", flush=True)
+        return
     finally:
         md.unlink(missing_ok=True)
         html.unlink(missing_ok=True)
@@ -39,8 +121,7 @@ def monitor():
     first = True
     while True:
         now = datetime.now(CHINA_TIME)
-        if first or in_trading_session(now) or (
-                now.weekday() < 5 and now.strftime("%H:%M") in {"09:15","11:30","11:31","15:00","15:01","15:05"}):
+        if scheduled(now, first):
             if busy.acquire(False):
                 try:
                     refresh()
@@ -48,28 +129,106 @@ def monitor():
                     print("刷新失败，保留原报告", exc, flush=True)
                 finally:
                     busy.release()
+        if stock_scheduled(now):
+            try:
+                from stock_screen import snapshot as stock_snapshot
+                stock_snapshot(force=True)
+                print(now, "已触发个股半日定时刷新", flush=True)
+            except Exception as exc:
+                print("个股定时刷新触发失败", exc, flush=True)
         first = False
         time.sleep(60 - (time.time() - 20) % 60)
 
 
 class Dashboard(BaseHTTPRequestHandler):
+    def stocks(self, force=False):
+        from stock_screen import snapshot
+        payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def duckhead(self, force=False):
+        from duckhead_screen import snapshot
+        payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def log_request(self, *args):
         if self.path != "/status":
             super().log_request(*args)
 
     def do_GET(self):
+        if self.headers.get("Host") == HOST and self.path == "/stocks":
+            return self.stocks()
+        if self.headers.get("Host") == HOST and self.path == "/duckhead":
+            return self.duckhead()
         if self.headers.get("Host") == HOST and self.path == "/status":
             self.send_response(200)
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             state = "busy" if busy.locked() else "error" if failed else "ok"
-            self.wfile.write(f"{state} {(ROOT / 'etf_report.html').stat().st_mtime_ns}".encode())
+            if not refresh_window(datetime.now(CHINA_TIME)):
+                state = "closed"
+            self.wfile.write(f"{state} {version_of(active_page())}".encode())
             return
-        if self.headers.get("Host") != HOST or self.path != "/":
+        snapshot = re.fullmatch(r"/close/(\d{4}-\d{2}-\d{2})", self.path)
+        if self.headers.get("Host") != HOST or (self.path != "/" and not snapshot):
             return self.send_error(404)
-        page = ROOT / "etf_report.html"
-        version = str(page.stat().st_mtime_ns).encode()
+        page = ARCHIVE / (snapshot[1] + ".html") if snapshot else active_page()
+        if not page.is_file():
+            return self.send_error(404)
+        version = version_of(page).encode()
         content = page.read_bytes()
+        # Keep saved reports responsive and serve the current stock panel.
+        content = content.replace(b'main{max-width:1450px;margin:auto;padding:38px clamp(14px,4vw,54px)',
+                                  b'main{width:100%;margin:auto;padding:38px clamp(10px,2vw,48px)', 1)
+        if not snapshot and b'<div id="stocks-view"' in content and b'<div id="etf-view">' in content:
+            from etf_analysis import DASHBOARD, duckhead_view, stock_view
+            start = content.index(b'<div id="stocks-view"')
+            end = content.index(b'<div id="etf-view">', start)
+            content = content[:start] + (stock_view() + duckhead_view()).encode() + content[end:]
+            if b'href="#duckhead"' not in content:
+                content = content.replace(b'<a href="#stocks">\xe4\xb8\xaa\xe8\x82\xa1</a>',
+                                          '<a href="#stocks">钱+体态选妃</a>\n<a href="#duckhead">纯体态选妃</a>'.encode(), 1)
+                new_script = DASHBOARD.split('function showMarket()', 1)[1].split('const query =', 1)[0]
+                old_start = content.find(b'function showMarket()')
+                old_end = content.find(b'const query =', old_start)
+                if old_start != -1 and old_end != -1:
+                    content = content[:old_start] + ('function showMarket()' + new_script).encode() + content[old_end:]
+            else:
+                content = content.replace('<a href="#stocks">个股</a>'.encode(), '<a href="#stocks">钱+体态选妃</a>'.encode(), 1)
+                content = content.replace('<a href="#duckhead">老鸭头</a>'.encode(), '<a href="#duckhead">纯体态选妃</a>'.encode(), 1)
+        if not snapshot and b'id="stocks-view"' not in content:
+            # A saved closing report may predate market navigation.
+            from etf_analysis import DASHBOARD, duckhead_view, stock_view
+            nav = DASHBOARD.split('<main>', 1)[1].split('<header>', 1)[0]
+            script = DASHBOARD.split('function showMarket()', 1)[1].split('const query =', 1)[0]
+            styles = DASHBOARD.split('.market-tabs{', 1)[1].split('header{', 1)[0]
+            content = content.replace(b'</style>', ('.market-tabs{' + styles + '</style>').encode(), 1)
+            injected = nav.replace('__STOCK_VIEW__', stock_view()).replace('__DUCKHEAD_VIEW__', duckhead_view())
+            content = content.replace(b'<main>', b'<main>' + injected.encode(), 1)
+            content = content.replace(b'</main>', ('</div></main><script>function showMarket()' +
+                                                   script + '</script>').encode(), 1)
+        if snapshot:
+            content = content.replace(b"if (location.origin ===", b"if (false && location.origin ===")
+            content = re.sub(b'<button id="refresh".*?</button>',
+                             '<a href="/">返回实时看板</a>'.encode(), content)
+            content = content.replace(b'id="refreshStatus">', 'id="refreshStatus">收盘存档 · '.encode())
+            content = content.replace(b"refreshButton.onclick =", b"if (refreshButton) refreshButton.onclick =")
+        # Also support saved reports generated before the closed state was added.
+        content = content.replace(b"refreshButton.disabled = state === 'busy';",
+                                  b"refreshButton.disabled = state === 'busy' || state === 'closed';")
+        content = content.replace(b"state === 'error' ?",
+                                  "state === 'closed' ? '休市保留上次行情 · 工作日 09:15 起检查更新' : state === 'error' ?".encode())
+        if daily_mode:
+            for label in ("交易时段每分钟更新", "日线缓存 · 手动刷新"):
+                content = content.replace(label.encode(), "腾讯日线 · 交易时段每 15 分钟检查".encode())
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -94,8 +253,16 @@ class Dashboard(BaseHTTPRequestHandler):
         self.reply(204)
 
     def do_POST(self):
+        if (self.path == "/stocks" and self.headers.get("Host") == HOST
+                and self.headers.get("Origin") == URL and self.headers.get("X-ETF-Refresh") == "1"):
+            return self.stocks(force=True)
+        if (self.path == "/duckhead" and self.headers.get("Host") == HOST
+                and self.headers.get("Origin") == URL and self.headers.get("X-ETF-Refresh") == "1"):
+            return self.duckhead(force=True)
         if not self.allowed() or self.headers.get("X-ETF-Refresh") != "1":
             return self.send_error(403)
+        if not refresh_window(datetime.now(CHINA_TIME)):
+            return self.reply(204)
         if not busy.acquire(False):
             return self.reply(409)
         try:
