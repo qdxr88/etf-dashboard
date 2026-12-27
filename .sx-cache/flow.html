@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- 站点图标：透明底牛角，与顶栏 logo 同一图形（不带底色，缩略后仍能认出）；16/32/48 三档各给一份，浏览器按标签页尺寸自己挑；?v=3 用来顶掉浏览器里缓存的旧橙底图标 -->
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png?v=3" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=3" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=3" />
+    <!-- iOS 添加到主屏用的是这张 180px -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="牛牛股 niuniugu.cn — 牛散持仓、共同持仓、基金重仓、资金流向与龙虎榜" />
+    <title>牛牛股 · 牛散持仓与共同持仓</title>
+    <!--
+      分享卡片兜底。SPA 页换路由不换 HTML，微信/QQ/搜索引擎抓的始终是这一份：
+      没有 og:image 的话，任何页面转发出去都只能显示一个灰块，标题也永远是下面这句。
+      真正有图有标题的是服务端渲染的 /seo/daily，图片类页面的分享应该指向它。
+    -->
+    <meta property="og:site_name" content="牛牛股" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="牛牛股 · 牛散持仓、龙虎榜与盘后速递" />
+    <meta property="og:description" content="牛散持仓、共同持仓、基金重仓、资金流向、龙虎榜与游资席位，每日收盘后更新。" />
+    <meta property="og:url" content="https://niuniugu.cn/" />
+    <meta property="og:image" content="https://niuniugu.cn/share-img/billboard.png" />
+    <meta property="og:image:width" content="1080" />
+    <!--
+      百度统计。
+      baidu 填百度统计后台「代码获取」里 hm.js? 后面那串 32 位 id，留空则完全不加载脚本、不发任何请求。
+      _hmt 必须先初始化成数组：脚本异步加载，路由切换时若 hm.js 还没下来，push 进去的 PV 会先排队。
+    -->
+    <script>
+      window.__TRACK__ = { baidu: 'dde3786049f18128f75dc464e97f339a', on: false }
+      window._hmt = window._hmt || []
+      // 本地调试不计入统计，否则每次热更新刷新都会给线上报表灌一条 localhost 访问；
+      // dev 测试域名同样排除，避免测试流量混进线上报表
+      var trackHost = location.hostname
+      var trackLocal = trackHost === 'localhost' || trackHost === '127.0.0.1' || trackHost === 'dev.niuniugu.cn' || /^(192\.168|10)\./.test(trackHost)
+      if (window.__TRACK__.baidu && !trackLocal) {
+        window.__TRACK__.on = true
+        var hm = document.createElement('script')
+        hm.async = true
+        hm.src = 'https://hm.baidu.com/hm.js?' + window.__TRACK__.baidu
+        document.head.appendChild(hm)
+      }
+    </script>
+    <script type="module" crossorigin src="/assets/index-CG8t8_PR.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/vue-DypA8czq.js">
+    <link rel="modulepreload" crossorigin href="/assets/element-plus-BqlrWBuk.js">
+    <link rel="stylesheet" crossorigin href="/assets/element-plus-BWKxJaod.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-CXgE34Fb.css">
+  </head>
+  <body>
+    <div id="app"></div>
+    <!--
+      无 JS 环境（含搜索引擎抓取阶段）的可读内容与站内入口。
+      这些 /seo/ 页是服务端直出的静态 HTML，和 SPA 完全隔离；
+      主站本身是 SPA 空壳，没有内链指向它们，靠这段 noscript 打通入口。
+    -->
+    <noscript>
+      <div style="max-width:760px;margin:40px auto;padding:0 16px;font:14px/1.9 system-ui,-apple-system,'Microsoft YaHei',sans-serif;color:#333">
+        <h1 style="font-size:20px;margin:0 0 12px">牛牛股 · 数据速览</h1>
+        <p style="margin:0 0 12px">本站完整功能需要启用 JavaScript。以下为主要数据入口：</p>
+        <ul style="padding-left:20px;margin:0">
+          <li><a href="/seo/daily">盘后速递</a>：主力资金、龙虎榜、游资席位的每日榜单图</li>
+          <li><a href="/seo/">数据总览</a>：牛散持仓、龙虎榜、个股资金档案三个维度的总入口</li>
+          <li><a href="/seo/niusan">牛散持仓档案</a>：知名自然人股东的最新持仓、持仓变动与历史期对比</li>
+          <li><a href="/seo/billboard">龙虎榜每日数据</a>：营业部席位买卖明细与净买入排名</li>
+          <li><a href="/seo/stock/600519">贵州茅台（600519）</a></li>
+          <li><a href="/seo/stock/000001">平安银行（000001）</a></li>
+          <li><a href="/seo/stock/603986">兆易创新（603986）</a></li>
+        </ul>
+      </div>
+    </noscript>
+  </body>
+</html>
