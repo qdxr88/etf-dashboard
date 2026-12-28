@@ -1,0 +1,552 @@
+<div id="backtest-view" hidden>
+<style>
+#backtest-view header{align-items:center}
+#backtest-view h1{font-size:clamp(28px,4vw,42px)}
+#backtest-view header p{margin-top:8px}
+#bt-refresh{background:var(--accent);color:var(--bg);font-weight:600;border:0;padding:9px 16px;border-radius:8px}
+#bt-refresh:disabled{opacity:.6;cursor:wait}
+#bt-meta{margin:12px 0 18px;color:var(--muted);font-size:13px}
+.bt-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:22px}
+@media(max-width:980px){.bt-compare{grid-template-columns:1fr}}
+.bt-card{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--card-accent,var(--accent));border-radius:12px;padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.bt-card-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.bt-card-head h2{font-size:19px;margin:0;color:var(--card-accent,var(--accent))}
+.bt-card-head span{font-size:13px;color:var(--muted)}
+.bt-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+@media(max-width:640px){.bt-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.bt-kpi{background:#0e171f;border:1px solid #20313d;border-radius:8px;padding:9px 10px}
+.bt-kpi .k-label{font-size:11px;color:var(--muted);display:block}
+.bt-kpi .k-val{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px;display:block}
+.bt-kpi .k-sub{font-size:11px;color:var(--muted);margin-top:2px;display:block;font-variant-numeric:tabular-nums}
+.bt-chart{background:#0e171f;border:1px solid #20313d;border-radius:8px;padding:10px 12px}
+.bt-chart-title{font-size:12px;color:var(--muted);margin-bottom:6px;display:flex;justify-content:space-between}
+.bt-chart svg{display:block;width:100%;height:auto}
+.bt-switch{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.bt-switch button{padding:9px 18px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-weight:600;cursor:pointer}
+.bt-switch button[aria-selected="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.bt-switch button[data-src="duckhead"][aria-selected="true"]{background:#7eb6ff;border-color:#7eb6ff;color:#08121b}
+.bt-panel{display:flex;flex-direction:column;gap:16px}
+.bt-subtable-wrap{overflow:auto;max-height:300px}
+.bt-subtable{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+.bt-subtable th,.bt-subtable td{padding:8px 12px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left}
+.bt-subtable thead{position:sticky;top:0;background:#192832;z-index:1}
+.bt-subtable tbody tr.bt-batch-row{cursor:pointer}
+.bt-subtable tbody tr.bt-batch-row:hover td{background:#1b2d36}
+.bt-subtable tbody tr.bt-batch-row.active td{background:#1e3743}
+#backtest-view .table-wrap{max-height:64vh;overflow:auto}
+#backtest-view .bt-main-table{width:100%;min-width:980px;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+#backtest-view .bt-main-table th,#backtest-view .bt-main-table td{padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+#backtest-view .bt-main-table th button{background:transparent;border:0;padding:2px;color:inherit;font:inherit;font-weight:600;cursor:pointer}
+#backtest-view .bt-main-table th:not([aria-sort]) button::after{content:" ⇅";color:var(--muted)}
+#backtest-view .bt-main-table td.bt-pats{white-space:normal;min-width:12em;max-width:24em;font-size:12px;line-height:1.5;color:var(--muted)}
+.bt-ret{border-radius:5px;padding:2px 6px;display:inline-block;min-width:62px;text-align:right;font-weight:600}
+.bt-ret.pos{color:var(--up);background:rgba(255,150,148,.13)}
+.bt-ret.pos-hi{color:#ffb3b1;background:rgba(255,150,148,.26)}
+.bt-ret.neg{color:var(--down);background:rgba(129,223,173,.12)}
+.bt-ret.neg-hi{color:#a4f0c7;background:rgba(129,223,173,.24)}
+.bt-ret.flat{color:var(--muted)}
+.bt-pending{color:#5e7280;font-size:12px}
+.bt-dots{display:inline-flex;gap:3px;align-items:center;vertical-align:middle;margin-right:6px}
+.bt-dot{width:7px;height:7px;border-radius:50%;background:#263945;display:inline-block}
+.bt-dot.on{background:var(--accent)}
+.bt-dot.full{background:#ffd166}
+.bt-export{background:#123232;border:1px solid #36776e;color:var(--accent);font-weight:600;border-radius:6px;padding:7px 12px}
+.bt-export:hover:not(:disabled){background:#1b4947}
+.bt-export:disabled{opacity:.45;cursor:default}
+.bt-empty{padding:32px 16px;text-align:center;color:var(--muted)}
+</style>
+
+<header>
+<div>
+<h1>选妃 5 日回测</h1>
+<p>自动归档每日两个选妃界面的入选标的至本地 <code>.sx-cache/backtest/</code>，独立追踪选入后 T+1 至 T+5 交易日表现</p>
+</div>
+<button type="button" id="bt-refresh">↻ 刷新 5 日跟踪行情</button>
+</header>
+<p id="bt-meta" role="status">正在加载本地回测存档…</p>
+
+<section class="bt-compare" id="bt-compare">
+<article class="bt-card" style="--card-accent:var(--accent)" id="bt-card-stocks"></article>
+<article class="bt-card" style="--card-accent:#7eb6ff" id="bt-card-duckhead"></article>
+</section>
+<section class="bt-card" id="bt-first" style="margin-bottom:22px"></section>
+<style>
+#bt-first td:not(:first-child),#bt-first th:not(:first-child){text-align:right}
+#bt-first :is(td,th):nth-child(6){border-left:1px solid var(--line)}
+#bt-first button{background:none;color:inherit;border:0;border-bottom:1px dotted currentColor;padding:2px;cursor:pointer;font:inherit}
+#bt-first th button{border:0;white-space:nowrap}
+#bt-first th button:hover,#bt-first th button[aria-pressed=true]{color:var(--accent)}
+#bt-first thead tr:nth-child(2) th{text-align:right}
+#bt-first tr:hover td{background:#203643}
+#bt-first .bt-subtable-wrap{max-height:460px}
+#bt-first thead tr:first-child th:first-child,#bt-first td:first-child{position:sticky;left:0;background:#192832}
+</style>
+
+<div class="bt-switch" role="tablist" aria-label="切换选妃回测明细">
+<button type="button" role="tab" data-src="stocks" aria-selected="true" id="bt-tab-stocks">钱+体态选妃明细</button>
+<button type="button" role="tab" data-src="duckhead" aria-selected="false" id="bt-tab-duckhead">纯体态选妃明细</button>
+<span class="muted" style="font-size:13px;margin-left:auto">两个选妃界面数据完全独立统计与展示</span>
+</div>
+
+<div class="bt-panel" id="bt-panel">
+<div class="sheet">
+<div class="toolbar">
+<strong id="bt-batch-title">每日选入批次汇总</strong>
+<span class="muted" style="font-size:12px">点击某一日批次可快速筛选下方明细（再次点击取消）</span>
+</div>
+<div class="bt-subtable-wrap">
+<table class="bt-subtable" id="bt-batch-table">
+<thead><tr><th>选入日</th><th>入选数</th><th>追踪进度</th><th>T+1 胜率 / 均益</th><th>T+2 胜率 / 均益</th><th>T+3 胜率 / 均益</th><th>T+4 胜率 / 均益</th><th>T+5 胜率 / 均益</th><th>5日最高均涨</th><th>5日最大均撤</th></tr></thead>
+<tbody></tbody>
+</table>
+</div>
+</div>
+
+<details id="bt-pattern-details">
+<summary id="bt-pattern-summary">按命中形态表现统计（展开查看哪种形态 T+1 / T+5 胜率更高）</summary>
+<div class="bt-subtable-wrap" style="margin-top:10px">
+<table class="bt-subtable" id="bt-pattern-table">
+<thead><tr><th>命中形态</th><th>样本人次</th><th>T+1 胜率 / 均益</th><th>T+3 胜率 / 均益</th><th>T+5 胜率 / 均益</th><th>5日最高均涨</th><th>5日最大均撤</th></tr></thead>
+<tbody></tbody>
+</table>
+</div>
+</details>
+
+<div class="sheet">
+<div class="toolbar">
+<select id="bt-day-filter" aria-label="按选入日筛选"><option value="">全部选入日</option></select>
+<select id="bt-pat-filter" aria-label="按形态筛选"><option value="">全部形态</option></select>
+<select id="bt-state-filter" aria-label="按追踪状态筛选">
+<option value="">全部状态</option>
+<option value="tracked">已有后续行情 (≥T+1)</option>
+<option value="full">已满 5 日 (T+5)</option>
+<option value="pending">待首个交易日 (T+0)</option>
+</select>
+<input id="bt-search" type="search" placeholder="搜索代码、名称或行业" aria-label="搜索标的">
+<span class="muted" id="bt-count" style="margin-left:auto;font-size:13px"></span>
+<button type="button" class="bt-export" id="bt-export" disabled>导出回测 CSV</button>
+</div>
+<div class="table-wrap" tabindex="0" aria-label="选妃 5 日跟踪明细">
+<table class="bt-main-table" id="bt-detail-table">
+<thead><tr>
+<th scope="col" data-bt-key="day"><button type="button">选入日</button></th>
+<th scope="col" data-bt-key="code"><button type="button">股票</button></th>
+<th scope="col">行业</th>
+<th scope="col" data-bt-key="entry_price"><button type="button">选入价</button></th>
+<th scope="col" data-bt-key="d1"><button type="button">T+1</button></th>
+<th scope="col" data-bt-key="d2"><button type="button">T+2</button></th>
+<th scope="col" data-bt-key="d3"><button type="button">T+3</button></th>
+<th scope="col" data-bt-key="d4"><button type="button">T+4</button></th>
+<th scope="col" data-bt-key="d5"><button type="button">T+5</button></th>
+<th scope="col" data-bt-key="max_gain"><button type="button">5日最高</button></th>
+<th scope="col" data-bt-key="max_dd"><button type="button">5日最大回撤</button></th>
+<th scope="col" data-bt-key="days_tracked"><button type="button">追踪进度</button></th>
+<th scope="col">命中形态</th>
+</tr></thead>
+<tbody></tbody>
+</table>
+<p class="bt-empty" id="bt-empty" hidden></p>
+</div>
+</div>
+</div>
+
+<details style="margin-top:16px">
+<summary>回测口径与本地存档说明</summary>
+<p><b>每日自动保存</b>　每次运行「钱+体态选妃」或「纯体态选妃」完成后，系统会自动把当日入选结果分别保存到本地 <code>.sx-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.sx-cache/backtest/duckhead/YYYY-MM-DD.json</code>，同一交易日多次刷新会更新当日最新结果，不同交易日永久独立保留。</p>
+<p><b>5 日收益计算</b>　以选入日（T0）前复权收盘价为基准，分别计算后续第 1 至第 5 个交易日（T+1 ~ T+5）收盘累计涨跌幅；<b>5日最高</b>为 T+1~T+5 期间盘中最高价相对选入日收盘的最大浮盈，<b>5日最大回撤</b>为期间盘中最低价相对选入日收盘的最大跌幅。胜率为对应交易日收益 &gt; 0% 的标的占比。</p>
+</details>
+
+<script>
+(() => {
+  const view = document.getElementById('backtest-view');
+  if (!view) return;
+  const meta = document.getElementById('bt-meta');
+  const refreshBtn = document.getElementById('bt-refresh');
+  const cardStocks = document.getElementById('bt-card-stocks');
+  const cardDuck = document.getElementById('bt-card-duckhead');
+  const tabStocks = document.getElementById('bt-tab-stocks');
+  const tabDuck = document.getElementById('bt-tab-duckhead');
+  const batchTitle = document.getElementById('bt-batch-title');
+  const batchBody = document.querySelector('#bt-batch-table tbody');
+  const patSummary = document.getElementById('bt-pattern-summary');
+  const patBody = document.querySelector('#bt-pattern-table tbody');
+  const dayFilter = document.getElementById('bt-day-filter');
+  const patFilter = document.getElementById('bt-pat-filter');
+  const stateFilter = document.getElementById('bt-state-filter');
+  const searchInput = document.getElementById('bt-search');
+  const countSpan = document.getElementById('bt-count');
+  const exportBtn = document.getElementById('bt-export');
+  const detailHead = [...document.querySelectorAll('#bt-detail-table th[data-bt-key]')];
+  const detailBody = document.querySelector('#bt-detail-table tbody');
+  const emptyMsg = document.getElementById('bt-empty');
+
+  let payload = null;
+  let activeSrc = 'stocks';
+  let sortKey = 'day';
+  let sortAsc = false;
+  let pollTimer = null;
+  let filteredRows = [];
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmtSigned = v => (v == null || !Number.isFinite(v)) ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+  const fmtRetCell = (v, k) => {
+    if (v == null || !Number.isFinite(v)) return `<span class="bt-pending">待T+${k}</span>`;
+    const cls = v >= 5 ? 'pos-hi' : v > 0 ? 'pos' : v <= -5 ? 'neg-hi' : v < 0 ? 'neg' : 'flat';
+    return `<span class="bt-ret ${cls}">${fmtSigned(v)}</span>`;
+  };
+  const fmtExtreme = v => {
+    if (v == null || !Number.isFinite(v)) return '<span class="bt-pending">—</span>';
+    const cls = v >= 5 ? 'pos-hi' : v > 0 ? 'pos' : v <= -5 ? 'neg-hi' : v < 0 ? 'neg' : 'flat';
+    return `<span class="bt-ret ${cls}">${fmtSigned(v)}</span>`;
+  };
+  const fmtHorizonPair = h => {
+    if (!h || !h.count) return '<span class="bt-pending">待数据</span>';
+    const tone = h.avg > 0 ? 'up' : h.avg < 0 ? 'down' : 'muted';
+    return `<b>${h.win_rate.toFixed(1)}%</b> <span class="${tone}">${fmtSigned(h.avg)}</span>`;
+  };
+
+  function renderHorizonSvg(horizons, accent) {
+    const days = [1, 2, 3, 4, 5].map(k => ({label: 'T+' + k, ...(horizons['d' + k] || {count: 0, avg: null, win_rate: null})}));
+    const vals = days.map(d => d.avg).filter(v => v != null);
+    const maxAbs = Math.max(2, ...vals.map(v => Math.abs(v)));
+    const W = 440, H = 128, midY = 66, maxBar = 36;
+    const step = W / 5;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="T+1至T+5平均收益柱状图">`;
+    svg += `<line x1="8" y1="${midY}" x2="${W - 8}" y2="${midY}" stroke="#2d424f" stroke-width="1"/>`;
+    days.forEach((d, i) => {
+      const cx = step * i + step / 2;
+      if (d.avg != null) {
+        const bh = Math.max(3, Math.abs(d.avg) / maxAbs * maxBar);
+        const y = d.avg >= 0 ? midY - bh : midY;
+        const fill = d.avg >= 0 ? '#ff9694' : '#81dfad';
+        svg += `<rect x="${cx - 18}" y="${y.toFixed(1)}" width="36" height="${bh.toFixed(1)}" rx="4" fill="${fill}" fill-opacity="0.82"/>`;
+        const valY = d.avg >= 0 ? y - 6 : y + bh + 12;
+        svg += `<text x="${cx}" y="${valY.toFixed(1)}" text-anchor="middle" fill="${fill}" font-size="11" font-weight="600">${fmtSigned(d.avg)}</text>`;
+        svg += `<text x="${cx}" y="${H - 4}" text-anchor="middle" fill="#a6b7c2" font-size="10">胜 ${d.win_rate.toFixed(0)}% (${d.count})</text>`;
+      } else {
+        svg += `<rect x="${cx - 18}" y="${midY - 2}" width="36" height="4" rx="2" fill="#243642"/>`;
+        svg += `<text x="${cx}" y="${midY - 8}" text-anchor="middle" fill="#5e7280" font-size="10">待统计</text>`;
+        svg += `<text x="${cx}" y="${H - 4}" text-anchor="middle" fill="#5e7280" font-size="10">—</text>`;
+      }
+      svg += `<text x="${cx}" y="13" text-anchor="middle" fill="${accent}" font-size="11" font-weight="600">${d.label}</text>`;
+    });
+    svg += '</svg>';
+    return svg;
+  }
+
+  function renderSummaryCard(el, sec, accent) {
+    const s = sec.summary;
+    const h1 = s.horizons.d1 || {};
+    const h3 = s.horizons.d3 || {};
+    const h5 = s.horizons.d5 || {};
+    const kpiHtml = (title, h) => {
+      if (!h.count) return `<div class="bt-kpi"><span class="k-label">${title}</span><span class="k-val muted">—</span><span class="k-sub">待T+收市</span></div>`;
+      const tone = h.avg > 0 ? 'up' : h.avg < 0 ? 'down' : '';
+      return `<div class="bt-kpi"><span class="k-label">${title}</span><span class="k-val ${tone}">${fmtSigned(h.avg)}</span><span class="k-sub">胜率 ${h.win_rate.toFixed(1)}% · 中位 ${fmtSigned(h.median)}</span></div>`;
+    };
+    const mgTone = s.max_gain_avg > 0 ? 'up' : '';
+    const mdTone = s.max_dd_avg < 0 ? 'down' : '';
+    el.innerHTML = `
+      <div class="bt-card-head">
+        <h2>${esc(sec.label)}</h2>
+        <span>存档 <b>${s.total_days}</b> 天 · 累计 <b>${s.total_picks}</b> 人次（${s.unique_codes} 只）· 已追踪 <b>${s.tracked_picks}</b></span>
+      </div>
+      <div class="bt-kpis">
+        ${kpiHtml('T+1 表现', h1)}
+        ${kpiHtml('T+3 表现', h3)}
+        ${kpiHtml('T+5 表现', h5)}
+        <div class="bt-kpi"><span class="k-label">5日最高均涨</span><span class="k-val ${mgTone}">${fmtSigned(s.max_gain_avg)}</span><span class="k-sub">盘中最大浮盈</span></div>
+        <div class="bt-kpi"><span class="k-label">5日最大均撤</span><span class="k-val ${mdTone}">${fmtSigned(s.max_dd_avg)}</span><span class="k-sub">盘中最大回撤</span></div>
+      </div>
+      <div class="bt-chart">
+        <div class="bt-chart-title"><span>T+1 至 T+5 累计收益均值 &amp; 胜率分布</span><span>最新存档：${esc(sec.days[0] || '暂无')}</span></div>
+        ${renderHorizonSvg(s.horizons, accent)}
+      </div>`;
+  }
+
+  function renderActivePanel() {
+    if (!payload) return;
+    const sec = payload[activeSrc];
+    tabStocks.textContent = `钱+体态选妃明细（${payload.stocks.summary.total_picks}）`;
+    tabDuck.textContent = `纯体态选妃明细（${payload.duckhead.summary.total_picks}）`;
+    tabStocks.setAttribute('aria-selected', String(activeSrc === 'stocks'));
+    tabDuck.setAttribute('aria-selected', String(activeSrc === 'duckhead'));
+    batchTitle.textContent = `${sec.label} · 每日选入批次汇总（共 ${sec.batches.length} 天）`;
+
+    // Populate filter dropdowns while preserving selection if valid
+    const prevDay = dayFilter.value;
+    dayFilter.innerHTML = '<option value="">全部选入日</option>' +
+      sec.days.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    if (sec.days.includes(prevDay)) dayFilter.value = prevDay;
+
+    const prevPat = patFilter.value;
+    const pats = sec.patterns.map(p => p.pattern);
+    patFilter.innerHTML = '<option value="">全部形态</option>' +
+      sec.patterns.map(p => `<option value="${esc(p.pattern)}">${esc(p.pattern)} (${p.count})</option>`).join('');
+    if (pats.includes(prevPat)) patFilter.value = prevPat;
+
+    // Render batch summary table
+    if (!sec.batches.length) {
+      batchBody.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:18px">暂无历史存档，运行一次选妃后将自动保存每日结果</td></tr>';
+    } else {
+      batchBody.innerHTML = sec.batches.map(b => {
+        const activeCls = dayFilter.value === b.day ? ' active' : '';
+        return `<tr class="bt-batch-row${activeCls}" data-day="${esc(b.day)}">
+          <td><strong>${esc(b.day)}</strong><small>${esc((b.updated || '').slice(5))}</small></td>
+          <td>${b.count} 只</td>
+          <td>${b.tracked_days}/5 日</td>
+          <td>${fmtHorizonPair(b.horizons.d1)}</td>
+          <td>${fmtHorizonPair(b.horizons.d2)}</td>
+          <td>${fmtHorizonPair(b.horizons.d3)}</td>
+          <td>${fmtHorizonPair(b.horizons.d4)}</td>
+          <td>${fmtHorizonPair(b.horizons.d5)}</td>
+          <td>${fmtExtreme(b.max_gain_avg)}</td>
+          <td>${fmtExtreme(b.max_dd_avg)}</td>
+        </tr>`;
+      }).join('');
+      for (const tr of batchBody.querySelectorAll('tr.bt-batch-row')) {
+        tr.onclick = () => {
+          dayFilter.value = dayFilter.value === tr.dataset.day ? '' : tr.dataset.day;
+          renderActivePanel();
+        };
+      }
+    }
+
+    // Render pattern breakdown
+    patSummary.textContent = `${sec.label} · 按命中形态表现统计（共 ${sec.patterns.length} 种形态）`;
+    patBody.innerHTML = sec.patterns.map(p => `<tr>
+      <td><strong>${esc(p.pattern)}</strong></td>
+      <td>${p.count}</td>
+      <td>${fmtHorizonPair(p.d1)}</td>
+      <td>${fmtHorizonPair(p.d3)}</td>
+      <td>${fmtHorizonPair(p.d5)}</td>
+      <td>${fmtExtreme(p.max_gain_avg)}</td>
+      <td>${fmtExtreme(p.max_dd_avg)}</td>
+    </tr>`).join('') || '<tr><td colspan="7" class="muted" style="text-align:center">暂无数据</td></tr>';
+
+    renderDetailRows();
+  }
+
+  function renderDetailRows() {
+    if (!payload) return;
+    const sec = payload[activeSrc];
+    const dayVal = dayFilter.value;
+    const patVal = patFilter.value;
+    const stVal = stateFilter.value;
+    const q = searchInput.value.trim().toLowerCase();
+
+    let list = sec.records.filter(r => {
+      if (dayVal && r.day !== dayVal) return false;
+      if (patVal && !(r.patterns || []).includes(patVal)) return false;
+      if (stVal === 'tracked' && r.days_tracked < 1) return false;
+      if (stVal === 'full' && r.days_tracked < 5) return false;
+      if (stVal === 'pending' && r.days_tracked > 0) return false;
+      if (q) {
+        const hay = `${r.code} ${r.name} ${r.industry} ${(r.patterns || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    list.sort((a, b) => {
+      const av = a[sortKey], bv = b[sortKey];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (typeof av === 'string') return av.localeCompare(bv) * (sortAsc ? 1 : -1);
+      return (av - bv) * (sortAsc ? 1 : -1);
+    });
+
+    filteredRows = list;
+    countSpan.textContent = `显示 ${list.length} / ${sec.records.length} 条记录`;
+    exportBtn.disabled = list.length === 0;
+
+    if (!list.length) {
+      detailBody.innerHTML = '';
+      emptyMsg.hidden = false;
+      emptyMsg.textContent = sec.records.length ? '当前筛选条件下无匹配标的' : '暂无存档标的';
+      return;
+    }
+    emptyMsg.hidden = true;
+    detailBody.innerHTML = list.map(r => {
+      const dots = [1,2,3,4,5].map(i => `<span class="bt-dot${i <= r.days_tracked ? (r.days_tracked >= 5 ? ' full' : ' on') : ''}"></span>`).join('');
+      const url = `https://quote.eastmoney.com/${r.code.startsWith('6') ? 'sh' : r.code.startsWith('8') || r.code.startsWith('4') || r.code.startsWith('9') ? 'bj' : 'sz'}${r.code}.html`;
+      return `<tr>
+        <td>${esc(r.day)}</td>
+        <td><strong><a href="${url}" target="_blank" rel="noopener">${esc(r.name)}</a></strong><small>${esc(r.code)}</small></td>
+        <td>${esc(r.industry || '—')}</td>
+        <td>${r.entry_price != null ? r.entry_price.toFixed(2) : '—'}</td>
+        <td>${fmtRetCell(r.d1, 1)}</td>
+        <td>${fmtRetCell(r.d2, 2)}</td>
+        <td>${fmtRetCell(r.d3, 3)}</td>
+        <td>${fmtRetCell(r.d4, 4)}</td>
+        <td>${fmtRetCell(r.d5, 5)}</td>
+        <td>${fmtExtreme(r.max_gain)}</td>
+        <td>${fmtExtreme(r.max_dd)}</td>
+        <td><span class="bt-dots">${dots}</span>${r.days_tracked}/5</td>
+        <td class="bt-pats">${esc((r.patterns || []).join(' · ') || '—')}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  let firstKey = '1.avg', firstAsc = false;
+  function renderFirst(data) {
+    const box = document.getElementById('bt-first');
+    const sources = ['stocks','duckhead'];
+    const rows = sources.map(k => data[k].records);
+    const day = rows.flat().filter(r => r.d1 != null).map(r => r.day).sort().pop();
+    if (!day) { box.textContent = '首日对比 · 等待首个交易日行情'; return; }
+    const picks = rows.map(list => list.filter(r => r.day === day));
+    const times = picks.flat().map(r => r.quote_time).filter(Boolean).sort();
+    const clock = t => t.slice(0,2)+':'+t.slice(2,4)+':'+t.slice(4);
+    const groups = new Map([['',[[],[]]]]);
+    picks.forEach((list,i) => list.forEach(r => {
+      for (const pat of new Set(['',...r.patterns])) {
+        if (!groups.has(pat)) groups.set(pat,[[],[]]);
+        if (r.d1 != null) groups.get(pat)[i].push(r.d1);
+      }
+    }));
+    function stats(v) {
+      const n = v.length;
+      if (!n) return null;
+      v.sort((a,b)=>a-b);
+      const up = v.filter(x=>x>0).length;
+      return {n,up,rate:100*up/n,avg:v.reduce((a,b)=>a+b,0)/n,
+        median:(v[Math.floor((n-1)/2)]+v[Math.floor(n/2)])/2};
+    }
+    const lines = [...groups].map(([name,pair])=>({name,values:pair.map(stats)}));
+    const [a,b] = lines[0].values;
+    const [side, metric] = firstKey.split('.');
+    const patterns = lines.slice(1).sort((x,y) => {
+      const direction = firstAsc ? 1 : -1;
+      if (firstKey === 'name') return direction * x.name.localeCompare(y.name,'zh-CN');
+      const left = x.values[side]?.[metric], right = y.values[side]?.[metric];
+      if (left == null || right == null) return Number(left == null) - Number(right == null);
+      return direction * (left - right);
+    });
+    const color = x => '<td style="color:'+(x>0?'var(--up)':x<0?'var(--down)':'inherit')+'">'+fmtSigned(x)+'</td>';
+    const cells = (s,i,name) => !s ? '<td colspan="4">—</td>' :
+      `<td><button type="button" data-list="${i}" data-pattern="${esc(name)}" title="查看逐股明细">${s.up} / ${s.n}</button></td>${color(s.avg)}${color(s.median)}<td>${s.rate.toFixed(1)}%</td>`;
+    const sortButton = (key,label) => {
+      const active = firstKey === key;
+      const arrow = active ? (firstAsc ? '↑' : '↓') : '↕';
+      return `<button type="button" data-order="${key}" aria-pressed="${active}" title="按${label}排序">${label} ${arrow}</button>`;
+    };
+    const heading = i => `<th>${sortButton(i+'.up','上涨')} / ${sortButton(i+'.n','有效')}</th>
+      <th>${sortButton(i+'.avg','均值')}</th><th>${sortButton(i+'.median','中位数')}</th><th>${sortButton(i+'.rate','上涨率')}</th>`;
+    const scrollLeft = box.querySelector('.bt-subtable-wrap')?.scrollLeft || 0;
+    const diff = x => (x>0?'+':'')+x.toFixed(2)+' 个百分点';
+    const unique = new Set(picks.flat().map(r=>r.code)).size;
+    box.innerHTML = `<strong>首日表现对比 · ${esc(day)} 入选 · ${times.length ? esc(data.preview_day)+' 盘中快照 '+clock(times[0])+' – '+clock(times.at(-1)) : '日线回测'}</strong>
+      <div>钱+体态 ${picks[0].length} 只 · 纯体态 ${picks[1].length} 只 · 重合 ${picks.flat().length-unique} 只 · 去重 ${unique} 只
+      ${a && b ? '<br>钱+体态相对纯体态　平均收益差 '+diff(a.avg-b.avg)+'　上涨率差 '+diff(a.rate-b.rate) : ''}</div>
+      <div class="bt-subtable-wrap"><table class="bt-subtable"><thead><tr><th rowspan="2">${sortButton('name','形态')}</th><th colspan="4" style="text-align:center;color:var(--accent)">钱+体态选妃</th><th colspan="4" style="text-align:center;color:#7eb6ff">纯体态选妃</th></tr>
+      <tr>${heading(0)}${heading(1)}</tr></thead><tbody>${[lines[0],...patterns].map(p=>`<tr><td>${esc(p.name||'全部标的')}</td>${p.values.map((s,i)=>cells(s,i,p.name)).join('')}</tr>`).join('')}</tbody></table></div>
+      <small class="muted">最近有首日行情的入选批次。点击表头切换升降序，上涨数和有效数可分别排序。点击上涨 / 有效数量查看个股。多形态分别计入，全部标的按代码去重。盘中以最新价相对昨收计算，收盘日线优先。单日小样本仅供观察。</small>`;
+    box.querySelector('.bt-subtable-wrap').scrollLeft = scrollLeft;
+    box.onclick = e => {
+      const order = e.target.closest('button[data-order]');
+      if (order) {
+        const key = order.dataset.order;
+        firstAsc = firstKey === key ? !firstAsc : key === 'name';
+        firstKey = key;
+        renderFirst(data);
+        box.querySelector('[data-order="' + key + '"]').focus({preventScroll:true});
+        return;
+      }
+      const btn = e.target.closest('button[data-list]');
+      if (!btn) return;
+      activeSrc = sources[btn.dataset.list];
+      renderActivePanel();
+      dayFilter.value = day;
+      patFilter.value = btn.dataset.pattern;
+      stateFilter.value = 'tracked';
+      searchInput.value = '';
+      renderDetailRows();
+      dayFilter.scrollIntoView({block:'center'});
+    };
+  }
+
+  function renderAll(data) {
+    renderFirst(data);
+    payload = data;
+    refreshBtn.disabled = !!data.busy;
+    const parts = [];
+    if (data.latest_price_day) parts.push(`行情已跟踪至 ${data.latest_price_day}`);
+    if (data.price_updated) parts.push(`更新于 ${data.price_updated}`);
+    if (data.busy) parts.push(data.progress || '正在更新 5 日跟踪行情…');
+    if (data.error) parts.push(`⚠ ${data.error}`);
+    meta.textContent = parts.join(' · ') || '本地回测存档已就绪（点击右上角刷新可拉取最新 T+1~T+5 跟踪行情）';
+
+    renderSummaryCard(cardStocks, data.stocks, 'var(--accent)');
+    renderSummaryCard(cardDuck, data.duckhead, '#7eb6ff');
+    renderActivePanel();
+
+    clearTimeout(pollTimer);
+    if (data.busy) pollTimer = setTimeout(() => load(false), 2500);
+  }
+
+  async function load(force) {
+    if (location.origin !== 'http://127.0.0.1:18751') {
+      meta.innerHTML = '请启动 ETF.cmd，打开 <a href="http://127.0.0.1:18751/#backtest">本地选妃回测看板</a>。';
+      return;
+    }
+    try {
+      const res = await fetch('/backtest', force
+        ? {method: 'POST', headers: {'X-ETF-Refresh': '1'}}
+        : {cache: 'no-store'});
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      renderAll(await res.json());
+    } catch {
+      meta.textContent = '暂时无法连接选妃回测服务，请确认 ETF.cmd 正在运行。';
+    }
+  }
+
+  refreshBtn.onclick = () => {
+    refreshBtn.disabled = true;
+    meta.textContent = '正在拉取最新日线并计算 T+1 ~ T+5 表现…';
+    load(true);
+  };
+  tabStocks.onclick = () => { activeSrc = 'stocks'; renderActivePanel(); };
+  tabDuck.onclick = () => { activeSrc = 'duckhead'; renderActivePanel(); };
+  dayFilter.onchange = renderActivePanel;
+  patFilter.onchange = renderDetailRows;
+  stateFilter.onchange = renderDetailRows;
+  searchInput.oninput = renderDetailRows;
+
+  for (const th of detailHead) {
+    th.querySelector('button').onclick = () => {
+      const key = th.dataset.btKey;
+      sortAsc = (sortKey === key) ? !sortAsc : false;
+      sortKey = key;
+      for (const other of detailHead) other.removeAttribute('aria-sort');
+      th.setAttribute('aria-sort', sortAsc ? 'ascending' : 'descending');
+      renderDetailRows();
+    };
+  }
+
+  exportBtn.onclick = () => {
+    if (!filteredRows.length) return;
+    const header = ['选入日','代码','名称','行业','选入价','T+1%','T+2%','T+3%','T+4%','T+5%','5日最高%','5日最大回撤%','已追踪日数','命中形态'];
+    const lines = [header.join(',')];
+    for (const r of filteredRows) {
+      const row = [r.day, r.code, r.name, r.industry, r.entry_price ?? '', r.d1 ?? '', r.d2 ?? '', r.d3 ?? '', r.d4 ?? '', r.d5 ?? '', r.max_gain ?? '', r.max_dd ?? '', r.days_tracked, (r.patterns || []).join(' / ')];
+      lines.push(row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
+    }
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], {type: 'text/csv;charset=utf-8'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    const label = activeSrc === 'stocks' ? '钱体态选妃回测' : '纯体态选妃回测';
+    a.download = `${label}_${filteredRows.length}条.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  function onHash() {
+    if (location.hash === '#backtest' && !payload) load(false);
+  }
+  window.addEventListener('hashchange', onHash);
+  onHash();
+})();
+</script>
+</div>

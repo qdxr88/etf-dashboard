@@ -6,39 +6,91 @@ from datetime import datetime, timedelta
 import requests
 import pandas as pd
 import etf_analysis as e
+import market_mcp
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".sx-cache"
+_DIRECT = requests.Session()
+_DIRECT.trust_env = False
+
+
+_relay_disabled_until=0.
+
+
+def available():
+    path=ROOT/'.sxdata-token'
+    return market_mcp.configured() or (path.exists() and path.stat().st_size>0)
 
 
 def api(name, **params):
+    """Read from official MCP first, retaining the original relay as fallback."""
+    if market_mcp.configured():
+        endpoint=name
+        args=dict(params)
+        if name=='stk_mins' and str(params.get('ts_code','')).startswith(('5','15','16','18')):
+            endpoint='etf_mins'
+        if name in ('stk_mins','etf_mins'):
+            for key,hour in [('start_date','09:00:00'),('end_date','15:00:00')]:
+                val=str(args.get(key,''))
+                if len(val)==8 and val.isdigit():
+                    args[key]=f'{val[:4]}-{val[4:6]}-{val[6:]} {hour}'
+        try:
+            data=pd.DataFrame(market_mcp.query(endpoint,**args))
+            if not data.empty:
+                if 'trade_date' in data and params.get('trade_date'):
+                    if not data.trade_date.astype(str).eq(str(params['trade_date'])).all():
+                        raise ValueError('Unexpected session')
+                if 'ts_code' in data and params.get('ts_code'):
+                    allowed=str(params['ts_code']).split(',')
+                    data=data[data.ts_code.isin(allowed)]
+                if not data.empty:
+                    data.attrs['provider']='Tushare MCP'
+                    return data
+        except (RuntimeError,ValueError,KeyError,TypeError):
+            pass
+    if not (ROOT/'.sxdata-token').exists() or time.monotonic()<_relay_disabled_until:
+        raise RuntimeError(name+' unavailable')
+    return _relay_api(name,**params)
+
+
+def _relay_api(name, **params):
+    global _relay_disabled_until
     token = (ROOT / ".sxdata-token").read_text(encoding="utf-8-sig").strip()
     for attempt in range(3):
         try:
-            r = requests.post("https://tus.sxdata.top/tu_share/", timeout=(5, 14),
-                              allow_redirects=False, json=dict(api_name=name, token=token,
-                                                             params=params, fields=""))
+            r = _DIRECT.post("https://tus.sxdata.top/tu_share/", timeout=(5, 14),
+                             allow_redirects=False, json=dict(api_name=name, token=token,
+                                                            params=params, fields=""))
             r.raise_for_status()
             result = r.json()
+            if result["code"] == -1 and "token" in str(result.get("msg","")).lower():
+                _relay_disabled_until=time.monotonic()+1800
+                raise RuntimeError(name+" unavailable")
             if result["code"] != 0:
                 raise ValueError(str(result["code"]))
             data = result["data"]
-            return pd.DataFrame(data["items"], columns=data["fields"])
+            df=pd.DataFrame(data["items"], columns=data["fields"])
+            df.attrs['provider']='SXData'
+            return df
         except (requests.RequestException, ValueError, KeyError, TypeError):
             if attempt == 2:
                 raise RuntimeError(name + " unavailable") from None
             time.sleep(2 ** attempt)
 
 
-def history(day):
+def history(day,codes=None):
     folder = CACHE / day.strftime("%Y%m%d")
     folder.mkdir(parents=True, exist_ok=True)
     def download(job):
         code, name = job
         file = folder / f"{code}-{name}.json"
-        if file.exists():
-            return
         mins = name == "stk_mins"
+        if file.exists():
+            if mins or day != datetime.now(e.CHINA_TIME).date() or datetime.now(e.CHINA_TIME).hour < 15:
+                return
+            previous=read(folder,code,name)
+            if not previous.empty and str(previous.trade_date.max())>=day.strftime('%Y%m%d'):
+                return
         params = dict(ts_code=e.etf_ts_code(code),
                       start_date=(day - timedelta(days=85 if mins else 580)).strftime("%Y%m%d"),
                       end_date=day.strftime("%Y%m%d"))
@@ -46,7 +98,7 @@ def history(day):
             params["freq"] = "5min"
         try:
             frame = api(name, **params)
-            if frame.empty:
+            if frame.empty or (not mins and file.exists() and str(frame.trade_date.max()) < str(previous.trade_date.max())):
                 raise RuntimeError()
             tmp = file.with_suffix(".tmp")
             frame.to_json(tmp, orient="split")
@@ -54,7 +106,7 @@ def history(day):
         except RuntimeError:
             print("missing", code, name, flush=True)
     with ThreadPoolExecutor(5) as pool:
-        list(pool.map(download, [(c,n) for n in ("fund_daily","fund_adj","stk_mins") for c in e.WATCHLIST]))
+        list(pool.map(download, [(c,n) for n in ("fund_daily","fund_adj","stk_mins") for c in (codes or e.WATCHLIST)]))
     return folder
 
 def read(folder, code, name):
@@ -68,7 +120,7 @@ def margin_summary(day, codes=None):
     if cache.exists():
         try:
             cached = json.loads(cache.read_text(encoding="utf-8"))
-            if cached and any("change_amt" in v for v in cached.values()):
+            if cached and (not codes or set(codes)<=set(cached)) and any("change_amt" in v for v in cached.values()):
                 return cached
         except (OSError, ValueError):
             pass
@@ -147,7 +199,13 @@ def margin_summary(day, codes=None):
         }
     if summary:
         tmp = cache.with_suffix(".tmp")
-        tmp.write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
+        keep = {}
+        if cache.exists():
+            try:
+                keep=json.loads(cache.read_bytes())
+            except (ValueError,OSError):
+                pass
+        tmp.write_text(json.dumps({**keep, **summary}, ensure_ascii=False), encoding="utf-8")
         tmp.replace(cache)
     return summary
 
@@ -173,13 +231,17 @@ def _tencent_intraday(code, day, now):
     return frame
 
 
-def snapshot(day):
-    folder = history(day)
-    codes = list(e.WATCHLIST)
+def snapshot(day,codes=None):
+    codes = list(codes or e.WATCHLIST)
+    folder = history(day,codes)
     def fetch(batch):
-        return api("rt_etf_min", ts_code=",".join(map(e.etf_ts_code,batch)), freq="1MIN")
+        try:
+            return api("rt_etf_min", ts_code=",".join(map(e.etf_ts_code,batch)), freq="1MIN")
+        except RuntimeError:
+            return pd.DataFrame()
     with ThreadPoolExecutor(3) as pool:
-        minutes = pd.concat(pool.map(fetch, [codes[i:i+18] for i in range(0,len(codes),18)]))
+        parts = [df for df in pool.map(fetch, [codes[i:i+18] for i in range(0,len(codes),18)]) if not df.empty]
+    minutes = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     now = datetime.now(e.CHINA_TIME).replace(tzinfo=None)
     quotes, daily, bars = {}, {}, {}
     if not minutes.empty:
@@ -196,6 +258,17 @@ def snapshot(day):
             minutes_to_save = minutes
         if not minutes_to_save.empty:
             minutes_to_save.to_csv(archive,mode="a",index=False,header=not archive.exists())
+    covered_ts = set(minutes["ts_code"].unique()) if not minutes.empty else set()
+    missing_codes = [c for c in codes if e.etf_ts_code(c) not in covered_ts]
+    fallbacks = {}
+    if missing_codes:
+        def fetch_fb(code):
+            try:
+                return code, _tencent_intraday(code, day, now)
+            except Exception:
+                return code, pd.DataFrame()
+        with ThreadPoolExecutor(8) as pool:
+            fallbacks = dict(pool.map(fetch_fb, missing_codes))
     for code in codes:
         try:
             d = read(folder,code,"fund_daily").sort_values("trade_date")
@@ -212,27 +285,29 @@ def snapshot(day):
             b["close"] *= b.time.dt.strftime("%Y%m%d").map(f) / f.iloc[-1]
             b = b[["time","close","vol"]].dropna()
         except FileNotFoundError:
-            b = pd.DataFrame(columns=["time","close","vol"])
+            b = pd.DataFrame({"time":pd.Series(dtype="datetime64[ns]"),
+                              "close":pd.Series(dtype=float),"vol":pd.Series(dtype=float)})
+        final_daily = (not d.empty and d.日期.iloc[-1].date() == day and
+                       (day < now.date() or now.hour >= 15))
         m = minutes[minutes.ts_code == e.etf_ts_code(code)] if not minutes.empty else minutes
         if not m.empty:
             last = m.iloc[-1]
-            quotes[code] = (last.time.to_pydatetime(), float(last.close))
-            d = d[d.日期.dt.date < day].copy()
-            d.loc[len(d)+10000] = [pd.Timestamp(day),m.iloc[0].open,last.close]
+            if not final_daily:
+                quotes[code] = (last.time.to_pydatetime(), float(last.close))
+                d = d[d.日期.dt.date < day].copy()
+                d.loc[len(d)+10000] = [pd.Timestamp(day),m.iloc[0].open,last.close]
             grouped = m.set_index("time").resample("5min",closed="right",label="right")
             current = grouped.agg({"close":"last","vol":"sum"})[grouped.size()==5].reset_index()
             b = pd.concat([b[b.time < pd.Timestamp(day)],current],ignore_index=True)
         else:
-            try:
-                fallback = _tencent_intraday(code, day, now)
-            except Exception:
-                fallback = pd.DataFrame()
+            fallback = fallbacks.get(code, pd.DataFrame())
             if not fallback.empty:
                 last = fallback.iloc[-1]
                 stamp = min(last.time.to_pydatetime(), now)
-                quotes[code] = (stamp, float(last.close))
-                d = d[d.日期.dt.date < day].copy()
-                d.loc[len(d)+10000] = [pd.Timestamp(day), float(fallback.iloc[0].open), float(last.close)]
+                if not final_daily:
+                    quotes[code] = (stamp, float(last.close))
+                    d = d[d.日期.dt.date < day].copy()
+                    d.loc[len(d)+10000] = [pd.Timestamp(day), float(fallback.iloc[0].open), float(last.close)]
                 current = fallback[fallback.time <= now][["time", "close", "vol"]]
                 if not current.empty:
                     b = pd.concat([b[b.time < pd.Timestamp(day)], current], ignore_index=True)

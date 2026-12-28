@@ -25,27 +25,11 @@ def screen(closes, volumes=(), opens=None):
 
 
 class StockScreenTest(unittest.TestCase):
-    def test_historical_support_can_qualify_alone(self):
+    def test_historical_support_alone_does_not_qualify(self):
         row = screen([120]*110+[100]+[115]*9+[103])
-        self.assertEqual(row["support"]["price"], 100)
-        self.assertEqual(row["patterns"], ["历史支撑位"])
         apply_selection(row, row["date"])
-        self.assertTrue(row["pick"] and row["support_alert"])
-        row["percentile"] = 80
-        apply_selection(row, row["date"])
-        self.assertFalse(row["pick"] or row["support_alert"])
-        apply_selection(row, "2026-12-28")
-        self.assertFalse(row["support_alert"])
-
-    def test_historical_support_requires_established_low(self):
-        for closes in ([120]*109+[100]+[115]*9+[103],  # insufficient history
-                       [120]*110+[100]+[115]*9+[103.01],  # above range
-                       [120]*110+[100]+[115]*9+[95],  # broke below range
-                       [120]*110+[100]+[104]*9+[102],  # no prior rebound
-                       [120]*111+[100]+[115]*8+[102],  # too recent
-                       [120]*10+[100]+[115]*800+[102],  # outside three years
-                       [101]*30+[120]*80+[100]+[115]*9+[102]):  # above bottom decile
-            self.assertIsNone(screen(closes)["support"])
+        self.assertFalse(row["patterns"])
+        self.assertFalse(row["pick"])
 
     def test_five_ranking_pages(self):
         def page(url, json, timeout):
@@ -87,7 +71,7 @@ class StockScreenTest(unittest.TestCase):
 
     def test_one_year_percentile_limit(self):
         for percentile, picked in [(79.99, True), (80, False), (97.12, False), (100, False)]:
-            row = dict(code="601288", date="2026-12-25", patterns=["均线多头排列"],
+            row = dict(code="601288", date="2026-12-25", patterns=["金叉起步"],
                        rank=1, flow=1, percentile=percentile)
             apply_selection(row, row["date"])
             self.assertEqual(row["percentile_excluded"], not picked)
@@ -130,7 +114,7 @@ class StockScreenTest(unittest.TestCase):
 
     def test_double_top_before_neckline_break(self):
         row = screen([33]*10 + [40, 37, 34, 30.18, 35, 37, 39.36, 37.93])
-        row.update(code="300829", patterns=["均线多头排列"], rank=1, flow=1)
+        row.update(code="300829", patterns=["金叉起步"], rank=1, flow=1)
         apply_selection(row, row["date"])
         self.assertEqual(row["double_top"]["valley"], 30.18)
         self.assertEqual(row["double_top"]["second"], 39.36)
@@ -153,7 +137,7 @@ class StockScreenTest(unittest.TestCase):
 
     def test_special_high_groups_consecutive_sessions(self):
         row = screen([26]*12 + [31.24, 31.31, 28.90, 30.98, 29.92, 28.82, 28.37, 30.74])
-        row.update(patterns=["均线多头排列"], code="300579", rank=1, flow=1)
+        row.update(patterns=["金叉起步"], code="300579", rank=1, flow=1)
         apply_selection(row, row["date"])
         self.assertEqual(row["special_high"], dict(kind="重复数字", peak=31.31,
                                                   highs=[31.31, 30.98, 30.74]))
@@ -201,14 +185,14 @@ class StockScreenTest(unittest.TestCase):
         for closes, excluded in [([100]*20+[135], True), ([100]*20+[134.99], False),
                                  ([100]*19+[140], False)]:
             row = screen(closes)
-            row["patterns"] = ["均线多头排列"]
+            row["patterns"] = ["金叉起步"]
             apply_selection(row, row["date"])
             self.assertEqual(row["month_excluded"], excluded)
             self.assertEqual(row["pick"], not excluded)
 
     def test_monthly_limit_despite_last_day_decline(self):
         row = screen([34.49] + [40]*18 + [51.00, 47.53])
-        row.update(patterns=["均线多头排列"], rank=1, code="301368", flow=1)
+        row.update(patterns=["金叉起步"], rank=1, code="301368", flow=1)
         apply_selection(row, row["date"])
         self.assertAlmostEqual(row["gain20"], 37.81, places=2)
         self.assertTrue(row["month_excluded"])
@@ -221,15 +205,15 @@ class StockScreenTest(unittest.TestCase):
                 zip(days, [8.59] + [10 + i*.25 for i in range(19)] + [15.09])]
         for opening, close in [(15.10, 15.78), (15.78, 15.10)]:
             row = signals(bars + [[days[-1], opening, close, 17.20, 14.86]], {}, "300369")
-            row.update(patterns=["均线多头排列"], rank=1, code="300369", flow=1)
+            row.update(patterns=["金叉起步"], rank=1, code="300369", flow=1)
             self.assertAlmostEqual(row["prior_gain20"], 75.67, places=2)
             apply_selection(row, days[-1])
             self.assertTrue(row["shadow_excluded"])
             self.assertEqual(selected_rows([row], [row]), [])
-            self.assertEqual(row["patterns"], ["均线多头排列"])
+            self.assertEqual(row["patterns"], ["金叉起步"])
 
     def test_upper_shadow_boundaries(self):
-        item = dict(date="2026-12-25", patterns=["均线多头排列"], prior_gain20=30,
+        item = dict(date="2026-12-25", patterns=["金叉起步"], prior_gain20=30,
                     high20=104, high=104, low=96, opening=98, price=100)
         for changes in ({}, dict(prior_gain20=29.99), dict(high20=108), dict(low=95.99),
                         dict(opening=97.99), dict(opening=100, high=101, low=99)):
@@ -245,7 +229,8 @@ class StockScreenTest(unittest.TestCase):
                                 19.92, 19.81, 21.79, 23.04, 23.40, 23.36, 23.60,
                                 22.87, 24.49, 24.06, 23.43, 25.77, 25.35]
         row = screen(closes)
-        self.assertIn("均线多头排列", row["patterns"])
+        self.assertNotIn("均线多头排列", row["patterns"])
+        row["patterns"] = ["金叉起步"]
         self.assertAlmostEqual(row["gain20"], 67.0, places=1)
         self.assertGreater(row["macd_contraction"], 50)
         apply_selection(row, row["date"])
@@ -347,7 +332,7 @@ class StockScreenTest(unittest.TestCase):
         self.assertNotIn("红三兵", screen([101,102,103], opens=[100,101,102])["patterns"])
         self.assertFalse(screen([100]*70,[100]*5+[40]*3)["patterns"])
         self.assertNotIn("均线多头排列", screen(list(range(100,170)))["patterns"])
-        self.assertIn("均线多头排列", screen([100*1.01**i for i in range(70)])["patterns"])
+        self.assertNotIn("均线多头排列", screen([100*1.01**i for i in range(70)])["patterns"])
 
     def test_unique_union(self):
         item = dict(code="000001", patterns=["金叉起步"], rank=1, flow=9, pick=True)
@@ -372,21 +357,23 @@ class StockScreenTest(unittest.TestCase):
         self.assertEqual(rows[0],dict(stockNo="549",mainMoney=1151))
 
     def test_three_day_and_retained_pool_selection(self):
-        one = [dict(code="000001", name="一号", patterns=["金叉起步"], rank=2, flow=5, pick=True)]
-        two = [dict(code="000001", name="一号", patterns=["金叉起步"], rank=4, flow=8, pick=True)]
-        three = [dict(code="000003", name="三号", patterns=["红三兵"], rank=1, flow=12, pick=True)]
+        one = [dict(code="000001", name="一号", patterns=["金叉起步"], rank=2, flow=5, pick=True, price=10.5, date="2026-12-25")]
+        two = [dict(code="000001", name="一号", patterns=["金叉起步"], rank=4, flow=8, pick=True, price=10.5, date="2026-12-25")]
+        three = [dict(code="000003", name="三号", patterns=["红三兵"], rank=1, flow=12, pick=True, price=20.0, date="2026-12-25")]
         retained = [
-            dict(code="000004", name="留池有效", patterns=["阳包阴"], rank=301, flow=None, pick=True),
-            dict(code="000005", name="留池失效", patterns=[], rank=301, flow=None, pick=False),
+            dict(code="000004", name="留池有效", patterns=["阳包阴"], rank=301, flow=None, pick=True, price=15.0, date="2026-12-25"),
+            dict(code="000005", name="留池观察中", patterns=[], rank=301, flow=None, pick=False, price=9.7, date="2026-12-25"),
+            dict(code="000006", name="留池止损淘汰", patterns=[], rank=301, flow=None, pick=False, price=9.0, date="2026-12-25"),
         ]
         pool = {
-            "000001": dict(code="000001", name="一号", entry_day="2026-12-23"),
-            "000004": dict(code="000004", name="留池有效", entry_day="2026-12-22"),
-            "000005": dict(code="000005", name="留池失效", entry_day="2026-12-22"),
+            "000001": dict(code="000001", name="一号", entry_day="2026-12-23", entry_price=10.0, entry_patterns=["金叉起步"]),
+            "000004": dict(code="000004", name="留池有效", entry_day="2026-12-22", entry_price=14.8, entry_patterns=["阳包阴"]),
+            "000005": dict(code="000005", name="留池观察中", entry_day="2026-12-22", entry_price=10.0, entry_patterns=["N字前两笔"]),
+            "000006": dict(code="000006", name="留池止损淘汰", entry_day="2026-12-22", entry_price=10.0, entry_patterns=["N字前两笔"]),
         }
         selected = selected_rows(one, two, three, retained, pool=pool, day="2026-12-25")
         by_code = {r["code"]: r for r in selected}
-        self.assertEqual(set(by_code), {"000001", "000003", "000004"})
+        self.assertEqual(set(by_code), {"000001", "000003", "000004", "000005"})
         self.assertEqual(by_code["000001"]["periods"], [1, 2])
         self.assertEqual(by_code["000001"]["entry_day"], "2026-12-23")
         self.assertFalse(by_code["000001"]["retained"])
@@ -395,7 +382,66 @@ class StockScreenTest(unittest.TestCase):
         self.assertEqual(by_code["000003"]["entry_day"], "2026-12-25")
         self.assertEqual(by_code["000004"]["periods"], [])
         self.assertTrue(by_code["000004"]["retained"])
+        self.assertFalse(by_code["000004"]["watch_only"])
         self.assertEqual(by_code["000004"]["entry_day"], "2026-12-22")
+        self.assertTrue(by_code["000005"]["retained"])
+        self.assertTrue(by_code["000005"]["watch_only"])
+        self.assertEqual(by_code["000005"]["watch_limit"], 10)
+        self.assertNotIn("000006", by_code)
+
+    def test_n_first_two_legs_and_watch_retention(self):
+        import numpy as np
+        import pandas as pd
+        import stock_patterns as sp
+
+        n = 25
+        o = np.full(n, 10.0)
+        c = np.full(n, 10.0)
+        h = np.full(n, 10.1)
+        l = np.full(n, 9.9)
+        v = np.full(n, 1000.0)
+        # Surge day (-4): +8% big yang, 2.6x volume
+        o[-4], c[-4], h[-4], l[-4], v[-4] = 10.0, 10.8, 10.9, 9.95, 2600.0
+        # 3-day shrinking pullback holding above surge midpoint (10.4), ending with hammer
+        o[-3], c[-3], h[-3], l[-3], v[-3] = 10.75, 10.60, 10.80, 10.50, 1600.0
+        o[-2], c[-2], h[-2], l[-2], v[-2] = 10.55, 10.45, 10.60, 10.40, 1200.0
+        o[-1], c[-1], h[-1], l[-1], v[-1] = 10.42, 10.43, 10.46, 10.15, 900.0
+        m20 = pd.Series(c).rolling(20).mean().to_numpy()
+        hit, confirm = sp.n_first_two_legs(o, c, h, l, v, m20, "000001")
+        self.assertTrue(hit)
+        self.assertTrue(confirm)
+
+        bars = [[f"2026-12-{i:02d}", 10.0, 10.0, 10.0, 10.0] for i in range(1, 22)]
+        # Within 10d window & mild -4% pullback -> retain
+        keep, days, lim, gain = sp.should_retain_watch(
+            {"price": 9.6, "excluded": False, "pick": False},
+            {"entry_day": "2026-12-15", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
+            bars,
+        )
+        self.assertTrue(keep)
+        self.assertEqual(lim, 10)
+        # Drop > 8% -> stop-loss exit
+        keep2, *_ = sp.should_retain_watch(
+            {"price": 9.1, "excluded": False, "pick": False},
+            {"entry_day": "2026-12-15", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
+            bars,
+        )
+        self.assertFalse(keep2)
+        # Ordinary pattern > 5 trading days -> time-window exit
+        keep3, _, lim3, _ = sp.should_retain_watch(
+            {"price": 9.8, "excluded": False, "pick": False},
+            {"entry_day": "2026-12-10", "entry_price": 10.0, "entry_patterns": ["阳包阴"]},
+            bars,
+        )
+        self.assertFalse(keep3)
+        self.assertEqual(lim3, 5)
+        # +21% rally without new pattern -> take-profit exit
+        keep4, *_ = sp.should_retain_watch(
+            {"price": 12.1, "excluded": False, "pick": False},
+            {"entry_day": "2026-12-15", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
+            bars,
+        )
+        self.assertFalse(keep4)
 
     def test_pool_persistence_and_migration(self):
         with TemporaryDirectory() as tmp:
@@ -417,14 +463,13 @@ class StockScreenTest(unittest.TestCase):
 
     def test_risk_exclusion_blocks_pick_and_alerts(self):
         row = dict(code="002681", name="奋达科技", date="2026-12-25",
-                   patterns=["横盘挖坑首阳", "历史支撑位"],
+                   patterns=["横盘挖坑首阳"],
                    risks=[dict(kind="大规模减持", detail="减持计划 3%（2026-11-05 至 2027-02-04）")])
         apply_selection(row, "2026-12-25")
         self.assertTrue(row["risk_excluded"])
         self.assertTrue(row["excluded"])
         self.assertFalse(row["pick"])
         self.assertFalse(row["bottom_alert"])
-        self.assertFalse(row["support_alert"])
 
     def test_reduction_plan_parsing_and_filtering(self):
         today = date(2026, 12, 27)
@@ -618,19 +663,89 @@ class StockScreenTest(unittest.TestCase):
         heavy_vols = dict(zip(days, [100.0] * 61 + [240.0, 260.0] + [240.0] * 7))
         self.assertIsNone(duckhead_screen.detect_duckhead(bars, heavy_vols))
 
-    def test_stock_half_day_schedule(self):
+    def test_ths_funds(self):
+        import ths_flow
+        html = """<span class="page_info">1/105</span><table>
+        <tr><th>股票代码</th><th>股票简称</th><th>最新价</th><th>净额(元)</th></tr>
+        <tr><td>000001</td><td>A</td><td>11</td><td>-2.1万</td></tr></table>"""
+        self.assertEqual(ths_flow.parse_page(html,1,1)[1][0]["mainMoney"],-21000)
+        three = html.replace("净额","资金流入净额").replace("-2.1万","1.2亿")
+        self.assertEqual(ths_flow.parse_page(three,3,1)[1][0]["mainMoney"],120000000)
+        with self.assertRaises(ValueError):
+            ths_flow.parse_page(html,3,1)
+        with self.assertRaises(ValueError):
+            ths_flow.parse_page(html,1,2)
+        with patch("ths_flow.rankings",return_value=(date(2026,12,28),[],[],{},{})), patch("eastmoney_flow.rankings") as em:
+            self.assertEqual(stock_screen.flow_lists({})[-1],"同花顺")
+            em.assert_not_called()
+
+    @patch("ths_flow.rankings",side_effect=ValueError)
+    def test_eastmoney_dual_rankings(self, ths):
+        def page(endpoint, **params):
+            if endpoint == "ulist.np/get":
+                return [dict(f12="600000", f267=-1e8, f297=20261228)]
+            start = (params["pn"]-1)*100 + (500 if params["fid"] == "f267" else 0)
+            return [dict(f12=f"{i:06}", f14="A", f62=2000-i, f267=3000-i,
+                         f2=10, f297=20261228) for i in range(start, start+100)]
+        with patch("eastmoney_flow.fetch", side_effect=page):
+            day, one, three, market, quotes, src = stock_screen.flow_lists({"600000":{}})
+        self.assertEqual((str(day),src,len(one),len(three)),("2026-12-28","东方财富",500,500))
+        self.assertEqual(three[0]["mainMoney"],2500)
+        self.assertEqual(market["600000"]["mainMoney"],-1e8)
+        self.assertEqual(len(quotes),1001)
+
+    @patch("ths_flow.rankings",side_effect=ValueError)
+    def test_dual_rankings_fallback(self, ths):
+        day = date(2026,12,25)
+        with patch("eastmoney_flow.rankings",side_effect=ValueError), patch(
+                "stock_screen.ranking",return_value=(day,[])) as rank, patch(
+                "flow_history.market",return_value={}):
+            self.assertEqual(stock_screen.flow_lists({})[-1],"牛牛股")
+            self.assertEqual([x.args[0] for x in rank.call_args_list],[1,3])
+
+    def test_review_without_rank_or_expiry(self):
+        row = dict(code="600000",price=10,patterns=[],pick=False,rank=501,date="2026-12-28")
+        info = dict(entry_day="2026-11-01",entry_price=10,entry_patterns=["金叉起步"])
+        bars = [[str(d.date()),10,10,10,10] for d in pd.bdate_range(end=row["date"],periods=25)]
+        def review():
+            return selected_rows([],[],[],[row],{"600000":info},row["date"],{"600000":bars})
+        self.assertTrue(review()[0]["watch_only"])
+        row["price"] = bars[-1][2] = 9.6
+        self.assertTrue(review())
+        bars[-2][2] = 9.6
+        self.assertFalse(review())
+        info["entry_day"] = row["date"]
+        self.assertTrue(review())
+        info["entry_day"] = "2026-11-01"
+        bars[-2][2] = 10
+        row["price"] = bars[-1][2] = 9.2
+        self.assertFalse(review())
+
+    def test_intraday_replaces_current_bar(self):
+        from eastmoney_flow import update_bar
+        old = dict(adjusted=[["2026-12-25",10,10,10,10]],volume={"2026-12-25":100})
+        q = dict(f17=10,f2=10.2,f15=11,f16=9,f5=200,f18=10)
+        args = date(2026,12,28),date(2023,12,28)
+        first = update_bar(old,q,*args)
+        again = update_bar(first,dict(q,f2=10.5),*args)
+        self.assertEqual(len(again["adjusted"]),2)
+        self.assertEqual(again["adjusted"][-1][2],10.5)
+        self.assertIsNone(update_bar(old,dict(q,f18=9),*args))
+
+    def test_stock_hourly_schedule(self):
         # 2026-12-28 is Monday; 2026-12-27 is Sunday
         mon = lambda h, m: datetime(2026, 12, 28, h, m, tzinfo=CHINA_TIME)
         sun = lambda h, m: datetime(2026, 12, 27, h, m, tzinfo=CHINA_TIME)
-        self.assertTrue(etf_dashboard.stock_scheduled(mon(12, 0)))
+        self.assertFalse(etf_dashboard.stock_scheduled(mon(12, 30)))
+        self.assertTrue(etf_dashboard.stock_scheduled(mon(13, 30)))
         self.assertTrue(etf_dashboard.stock_scheduled(mon(15, 30)))
-        self.assertFalse(etf_dashboard.stock_scheduled(mon(10, 30)))
+        self.assertTrue(etf_dashboard.stock_scheduled(mon(10, 30)))
         self.assertFalse(etf_dashboard.stock_scheduled(mon(15, 0)))
         self.assertFalse(etf_dashboard.stock_scheduled(sun(12, 0)))
 
-        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 09:30"}, mon(11, 59)))
+        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 09:30"}, mon(10, 29)))
         self.assertTrue(stock_screen.refresh_due({"updated": "2026-12-28 09:30"}, mon(12, 5)))
-        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 12:01"}, mon(15, 29)))
+        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 12:01"}, mon(12, 29)))
         self.assertTrue(stock_screen.refresh_due({"updated": "2026-12-28 12:01"}, mon(15, 35)))
         self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 15:31"}, mon(16, 0)))
         self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-25 15:31"}, sun(16, 0)))

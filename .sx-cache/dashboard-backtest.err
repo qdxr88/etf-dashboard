@@ -1,0 +1,231 @@
+127.0.0.1 - - [28/Dec/2026 14:35:44] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:35:45] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:35:45] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:35:55] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:35:55] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:35:55] code 404, message Not Found
+127.0.0.1 - - [28/Dec/2026 14:35:55] "GET /favicon.ico HTTP/1.1" 404 -
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1665, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1375, in main
+    return run_report(args, parser)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1438, in run_report
+    adjusted_daily, frames, quotes = sxfeed.snapshot(cutoff)
+                                     ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\sxfeed.py", line 258, in snapshot
+    raise RuntimeError("无盘中数据")
+RuntimeError: 无盘中数据
+Exception in thread Thread-1 (monitor):
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 102, in refresh
+    subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+  File "C:\Program Files\Python312\Lib\subprocess.py", line 573, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['C:\\Program Files\\Python312\\python.exe', 'etf_analysis.py', '--source', 'tencent', '--no-ai', '--require-current', '--output', 'C:\\Users\\dxr\\Codex\\.report-04668a4772784c579596b440be56b567.md', '--html', 'C:\\Users\\dxr\\Codex\\.report-04668a4772784c579596b440be56b567.html']' returned non-zero exit status 1.
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 107, in refresh
+    subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+  File "C:\Program Files\Python312\Lib\subprocess.py", line 573, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['C:\\Program Files\\Python312\\python.exe', 'etf_analysis.py', '--source', 'tencent', '--no-ai', '--require-current', '--output', 'C:\\Users\\dxr\\Codex\\.report-04668a4772784c579596b440be56b567.md', '--html', 'C:\\Users\\dxr\\Codex\\.report-04668a4772784c579596b440be56b567.html']' returned non-zero exit status 2.
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 135, in monitor
+    refresh()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 119, in refresh
+    print("当日行情未齐，保留上次数据", flush=True)
+OSError: [Errno 22] Invalid argument
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\threading.py", line 1075, in _bootstrap_inner
+    self.run()
+  File "C:\Program Files\Python312\Lib\threading.py", line 1012, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 137, in monitor
+    print("刷新失败，保留原报告", exc, flush=True)
+OSError: [Errno 22] Invalid argument
+127.0.0.1 - - [28/Dec/2026 14:38:29] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:38:29] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:40:19] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:40:19] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:42:45] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:42:45] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:49:08] "GET / HTTP/1.1" 200 -
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 64424)
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 436, in handle
+    self.handle_one_request()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 424, in handle_one_request
+    method()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 189, in do_GET
+    return self.backtest()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 172, in backtest
+    payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+                         ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 520, in snapshot
+    "stocks": _evaluate_source("stocks", "钱+体态选妃", bars, preview),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 419, in _evaluate_source
+    "support_alert": item["support_alert"],
+                     ~~~~^^^^^^^^^^^^^^^^^
+KeyError: 'support_alert'
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 52737)
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 436, in handle
+    self.handle_one_request()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 424, in handle_one_request
+    method()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 189, in do_GET
+    return self.backtest()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 172, in backtest
+    payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+                         ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 520, in snapshot
+    "stocks": _evaluate_source("stocks", "钱+体态选妃", bars, preview),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 419, in _evaluate_source
+    "support_alert": item["support_alert"],
+                     ~~~~^^^^^^^^^^^^^^^^^
+KeyError: 'support_alert'
+----------------------------------------
+127.0.0.1 - - [28/Dec/2026 14:49:13] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:49:15] "GET /duckhead HTTP/1.1" 200 -
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 59847)
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 436, in handle
+    self.handle_one_request()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 424, in handle_one_request
+    method()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 189, in do_GET
+    return self.backtest()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 172, in backtest
+    payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+                         ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 520, in snapshot
+    "stocks": _evaluate_source("stocks", "钱+体态选妃", bars, preview),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 419, in _evaluate_source
+    "support_alert": item["support_alert"],
+                     ~~~~^^^^^^^^^^^^^^^^^
+KeyError: 'support_alert'
+----------------------------------------
+127.0.0.1 - - [28/Dec/2026 14:49:17] "GET /duckhead HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:49:18] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:49:21] "GET /duckhead HTTP/1.1" 200 -
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 57983)
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 436, in handle
+    self.handle_one_request()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 424, in handle_one_request
+    method()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 189, in do_GET
+    return self.backtest()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 172, in backtest
+    payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+                         ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 520, in snapshot
+    "stocks": _evaluate_source("stocks", "钱+体态选妃", bars, preview),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 419, in _evaluate_source
+    "support_alert": item["support_alert"],
+                     ~~~~^^^^^^^^^^^^^^^^^
+KeyError: 'support_alert'
+----------------------------------------
+127.0.0.1 - - [28/Dec/2026 14:49:34] "GET / HTTP/1.1" 200 -
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 57157)
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 436, in handle
+    self.handle_one_request()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 424, in handle_one_request
+    method()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 189, in do_GET
+    return self.backtest()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 172, in backtest
+    payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+                         ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 520, in snapshot
+    "stocks": _evaluate_source("stocks", "钱+体态选妃", bars, preview),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 419, in _evaluate_source
+    "support_alert": item["support_alert"],
+                     ~~~~^^^^^^^^^^^^^^^^^
+KeyError: 'support_alert'
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 49196)
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 436, in handle
+    self.handle_one_request()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 424, in handle_one_request
+    method()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 189, in do_GET
+    return self.backtest()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 172, in backtest
+    payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+                         ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 520, in snapshot
+    "stocks": _evaluate_source("stocks", "钱+体态选妃", bars, preview),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 419, in _evaluate_source
+    "support_alert": item["support_alert"],
+                     ~~~~^^^^^^^^^^^^^^^^^
+KeyError: 'support_alert'
+----------------------------------------

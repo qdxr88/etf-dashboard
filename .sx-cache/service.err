@@ -1,0 +1,27 @@
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 49753)
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 436, in handle
+    self.handle_one_request()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 424, in handle_one_request
+    method()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 69, in do_GET
+    content = page.read_bytes()
+              ^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\pathlib.py", line 1019, in read_bytes
+    with self.open(mode='rb') as f:
+         ^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+PermissionError: [Errno 13] Permission denied: 'C:\\Users\\dxr\\Codex\\etf_report.html'
+----------------------------------------
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 10:50:17] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）

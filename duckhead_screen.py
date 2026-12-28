@@ -14,6 +14,7 @@ import requests
 import stock_risks
 import sxfeed
 from etf_analysis import CHINA_TIME, tencent_daily
+from stock_patterns import should_retain_watch, watch_pool_limit
 from stock_screen import (
     apply_selection,
     check_turnover,
@@ -34,6 +35,7 @@ CACHE = ROOT / ".sx-cache" / "duckhead"
 BARS_DIR = CACHE / "bars"
 UNIVERSE_CACHE = CACHE / "universe.json"
 REPORT = CACHE / "report.json"
+POOL = CACHE / "pool.json"
 
 PRICES = ["open", "close", "high", "low"]
 CNINFO_STOCKS = "https://www.cninfo.com.cn/new/data/szse_stock.json"
@@ -64,12 +66,66 @@ def save(path, data):
     tmp.replace(path)
 
 
+def load_pool():
+    if POOL.exists():
+        try:
+            data = json.loads(POOL.read_text(encoding="utf8"))
+            if isinstance(data, dict):
+                return data
+        except (ValueError, OSError):
+            pass
+    if REPORT.exists():
+        try:
+            report = json.loads(REPORT.read_text(encoding="utf8"))
+            day = report.get("day", "")
+            return {
+                r["code"]: dict(
+                    code=r["code"],
+                    name=r.get("name", r["code"]),
+                    entry_day=r.get("entry_day") or day,
+                    entry_price=r.get("entry_price") or r.get("price"),
+                    entry_patterns=list(r.get("entry_patterns") or r.get("patterns") or []),
+                    watch_limit=r.get("watch_limit") or watch_pool_limit(r.get("patterns")),
+                )
+                for r in report.get("rows", [])
+                if r.get("code")
+            }
+        except (ValueError, OSError):
+            pass
+    return {}
+
+
+def save_pool(selected, day):
+    data = {
+        r["code"]: dict(
+            code=r["code"],
+            name=r.get("name", r["code"]),
+            entry_day=r.get("entry_day") or day,
+            entry_price=r.get("entry_price") or r.get("price"),
+            entry_patterns=list(r.get("entry_patterns") or r.get("patterns") or []),
+            watch_limit=int(r.get("watch_limit") or watch_pool_limit(r.get("entry_patterns") or r.get("patterns"))),
+        )
+        for r in selected
+    }
+    save(POOL, data)
+
+
 def is_st(name):
     return bool(name and "ST" in str(name).upper())
 
 
 def latest_trading_day():
     """Determine the latest completed A-share trading date with fallbacks."""
+    if sxfeed.available():
+        now = datetime.now(CHINA_TIME)
+        try:
+            dates = sxfeed.api("daily", ts_code="000001.SZ",
+                               start_date=(now-pd.Timedelta(days=14)).strftime("%Y%m%d"),
+                               end_date=now.strftime("%Y%m%d"))
+            if not dates.empty:
+                return datetime.strptime(str(dates.trade_date.max()), "%Y%m%d").date()
+        except (RuntimeError, ValueError, AttributeError):
+            pass
     for code in ("000001", "600519"):
         for attempt in range(2):
             try:
@@ -102,14 +158,14 @@ def make_kline15(bars, volume):
     ]
 
 
-def evaluate_bars(code, name, bars, volume, day_str):
+def evaluate_bars(code, name, bars, volume, day_str, *, include_watch=False):
     """Run unified pattern matching & technical exclusion rules on one stock's daily bars."""
     if is_st(name) or not bars or bars[-1][0] != day_str:
         return None
     row = dict(code=code, name=name)
     row.update(signals(bars, volume, code))
     apply_selection(row, day_str)
-    if not row["pick"]:
+    if not row["pick"] and not include_watch:
         return None
     row["kline15"] = make_kline15(bars, volume)
     return row
@@ -165,12 +221,13 @@ def fetch_all_a_shares(day):
 
 def download_two_year(code, day, start, relay):
     """Download 2 years of adjusted daily OHLCV bars for one A-share stock."""
-    source = "SXData" if relay else "腾讯财经"
+    source = "Tushare MCP" if relay else "腾讯财经"
     if relay:
         exchange = "SH" if code.startswith("6") else "SZ" if code.startswith(("0", "3")) else "BJ"
         params = dict(ts_code=f"{code}.{exchange}", start_date=start.strftime("%Y%m%d"),
                       end_date=day.strftime("%Y%m%d"))
         raw = sxfeed.api("daily", **params).sort_values("trade_date")
+        source = raw.attrs.get("provider",source)
         factors = sxfeed.api("adj_factor", **params).set_index("trade_date").adj_factor
         frame = raw.set_index("trade_date")[PRICES].astype(float)
         factor = factors.reindex(frame.index).astype(float)
@@ -211,8 +268,7 @@ def download_two_year(code, day, start, relay):
 
 
 def _sxdata_valid(day):
-    token_file = ROOT / ".sxdata-token"
-    if not (token_file.exists() and token_file.read_text(encoding="utf-8-sig").strip()):
+    if not sxfeed.available():
         return False
     try:
         cal = sxfeed.api("trade_cal", exchange="SSE",
@@ -223,18 +279,23 @@ def _sxdata_valid(day):
         return False
 
 
-def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay, preloaded_meta=None):
-    """Apply unified cap, turnover, major-risk filters and enrich industry for matched stocks."""
+def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
+                         preloaded_meta=None, existing_pool=None, watch_candidates=None):
+    """Apply unified cap, turnover, major-risk filters and merge retained watch-pool stocks."""
     day_str = str(day)
     preloaded_meta = preloaded_meta or {}
-    if not candidates:
+    existing_pool = existing_pool or {}
+    watch_candidates = watch_candidates or []
+    all_to_check = [*candidates, *watch_candidates]
+    if not all_to_check:
         return [], 0, 0
 
     # 1. Market cap & float cap filter (50B <= float_cap, 50B <= cap < 3000B)
-    _set_progress(f"正在核查 {len(candidates)} 只候选股的市值条件…", total, total, len(candidates))
-    missing_caps = [r["code"] for r in candidates if r["code"] not in preloaded_meta]
+    _set_progress(f"正在核查 {len(all_to_check)} 只候选股的市值条件…", total, total, len(candidates))
+    missing_caps = [r["code"] for r in all_to_check if r["code"] not in preloaded_meta]
     caps = market_caps(day_str, dict.fromkeys(missing_caps)) if missing_caps else {}
     cap_kept = []
+    watch_kept = []
     cap_excluded = 0
     for row in candidates:
         code = row["code"]
@@ -251,6 +312,20 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay, p
             cap_kept.append(row)
         else:
             cap_excluded += 1
+    fresh_codes = {r["code"] for r in cap_kept}
+    for row in watch_candidates:
+        code = row["code"]
+        if code in fresh_codes or code not in existing_pool:
+            continue
+        if code in preloaded_meta:
+            row["cap"] = preloaded_meta[code].get("cap")
+            row["float_cap"] = preloaded_meta[code].get("float_cap")
+            row["industry"] = preloaded_meta[code].get("industry", "")
+        else:
+            info = caps.get(code, {})
+            row["cap"] = info.get("cap")
+            row["float_cap"] = info.get("float_cap")
+        watch_kept.append(row)
 
     # 2. Turnover spike exclusion (only for candidates with prior_week >= 10%)
     need_turnover = [r for r in cap_kept if r.get("prior_week", 0) >= 10 - 1e-10]
@@ -267,20 +342,68 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay, p
 
     # 3. Major negative risks exclusion (reductions, unlocks, CSRC investigations, penalties, ST)
     risk_excluded = 0
-    if turnover_kept:
-        _set_progress(f"正在核查 {len(turnover_kept)} 只候选股重大利空公告…", total, total, len(turnover_kept))
+    risk_targets = {r["code"]: r["name"] for r in [*turnover_kept, *watch_kept]}
+    if risk_targets:
+        _set_progress(f"正在核查 {len(risk_targets)} 只候选及留池股重大利空公告…", total, total, len(turnover_kept))
         risk_day = max(day, datetime.now(CHINA_TIME).date())
-        risk_map = stock_risks.screen_risks({r["code"]: r["name"] for r in turnover_kept}, risk_day)
-        selected = []
-        for row in turnover_kept:
-            row["risks"] = risk_map.get(row["code"], [])
-            apply_selection(row, day_str)
-            if row["pick"]:
-                selected.append(row)
-            else:
-                risk_excluded += 1
+        risk_map = stock_risks.screen_risks(risk_targets, risk_day)
     else:
-        selected = []
+        risk_map = {}
+
+    selected = []
+    for row in turnover_kept:
+        row["risks"] = risk_map.get(row["code"], [])
+        apply_selection(row, day_str)
+        if row["pick"]:
+            code = row["code"]
+            if code in existing_pool:
+                info = existing_pool[code]
+                row["entry_day"] = info.get("entry_day") or day_str
+                row["entry_price"] = info.get("entry_price") or row.get("price")
+                row["entry_patterns"] = list(dict.fromkeys([*(info.get("entry_patterns") or []), *(row.get("patterns") or [])]))
+                _, w_days, w_lim, w_gain = should_retain_watch(row, info, bars_by_code.get(code))
+                row["watch_days"] = w_days
+                row["watch_limit"] = w_lim
+                row["watch_gain"] = w_gain
+            else:
+                row["entry_day"] = day_str
+                row["entry_price"] = row.get("price")
+                row["entry_patterns"] = list(row.get("patterns") or [])
+                row["watch_days"] = 0
+                row["watch_limit"] = watch_pool_limit(row.get("patterns"))
+                row["watch_gain"] = 0.0
+            row["retained"] = False
+            row["watch_only"] = False
+            selected.append(row)
+        else:
+            risk_excluded += 1
+
+    # Retain eligible watch-pool stocks that did not re-trigger today
+    selected_codes = {r["code"] for r in selected}
+    for row in watch_kept:
+        code = row["code"]
+        if code in selected_codes:
+            continue
+        info = existing_pool[code]
+        row["risks"] = risk_map.get(code, [])
+        probe = dict(row, patterns=list(info.get("entry_patterns") or ["留池观察"]))
+        apply_selection(probe, day_str)
+        row["excluded"] = probe.get("excluded", False)
+        row["risk_excluded"] = probe.get("risk_excluded", False)
+        keep, w_days, w_lim, w_gain = should_retain_watch(row, info, bars_by_code.get(code))
+        if not keep:
+            continue
+        row.update(
+            retained=True,
+            watch_only=True,
+            entry_day=info.get("entry_day") or day_str,
+            entry_price=info.get("entry_price") or row.get("price"),
+            entry_patterns=list(info.get("entry_patterns") or []),
+            watch_days=w_days,
+            watch_limit=w_lim,
+            watch_gain=w_gain,
+        )
+        selected.append(row)
 
     # 4. Enrich industry for surviving selected stocks
     need_ind = [r["code"] for r in selected if not r.get("industry")]
@@ -294,13 +417,18 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay, p
                     ind = company_industry(row["code"]) or ""
                 row["industry"] = ind
 
-    selected.sort(key=lambda r: (-len(r["patterns"]), r.get("percentile") if r.get("percentile") is not None else 100, r["code"]))
+    selected.sort(key=lambda r: (
+        bool(r.get("watch_only")),
+        -len(r.get("patterns") or []),
+        r.get("percentile") if r.get("percentile") is not None else 100,
+        r["code"],
+    ))
     return selected, cap_excluded, risk_excluded
 
 
 def _build_sxdata(day, start):
-    """Fast full-market 2-year download using SXData Tushare API grouped by trade_date."""
-    _set_progress("正在通过 SXData 获取交易日历与全 A 股列表…", 0, 1, 0)
+    """Fast full-market 2-year download using the MCP-first provider grouped by trade_date."""
+    _set_progress("正在获取交易日历与全 A 股列表…", 0, 1, 0)
     cal = sxfeed.api("trade_cal", exchange="SSE",
                      start_date=start.strftime("%Y%m%d"),
                      end_date=day.strftime("%Y%m%d"))
@@ -312,6 +440,9 @@ def _build_sxdata(day, start):
 
     basic = sxfeed.api("stock_basic", list_status="L")
     db = sxfeed.api("daily_basic", trade_date=latest_td)
+    provider = basic.attrs.get("provider", "Tushare MCP")
+    if len(basic)<4000 or len(db)<4000:
+        raise ValueError("Incomplete full market data")
     mv_map = {}
     if not db.empty:
         for row in db.itertuples(index=False):
@@ -361,13 +492,15 @@ def _build_sxdata(day, start):
             for ts, iso_d, o, c, h, l, v, fac in rows_out:
                 per_stock.setdefault(ts, []).append((iso_d, o, c, h, l, v, fac))
             done_days += 1
-            _set_progress(f"SXData 下载全 A 股 2 年日线 {done_days}/{total_days} 个交易日", done_days, total_days, 0)
+            _set_progress(f"下载全 A 股 2 年日线 {done_days}/{total_days} 个交易日", done_days, total_days, 0)
 
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(fetch_one_day, trade_days))
 
     BARS_DIR.mkdir(parents=True, exist_ok=True)
+    existing_pool = load_pool()
     candidates = []
+    watch_candidates = []
     bars_by_code = {}
     scanned = 0
     total_stocks = len(meta)
@@ -388,18 +521,23 @@ def _build_sxdata(day, start):
             if math.isfinite(v) and v > 0:
                 vol_map[iso_d] = v
         save(BARS_DIR / (info["code"] + ".json"),
-             dict(adjusted=bars, volume=vol_map, source="SXData", start=str(start)))
-        hit = evaluate_bars(info["code"], info["name"], bars, vol_map, latest_iso)
+             dict(adjusted=bars, volume=vol_map, source=provider, start=str(start)))
+        in_pool = info["code"] in existing_pool
+        hit = evaluate_bars(info["code"], info["name"], bars, vol_map, latest_iso, include_watch=in_pool)
         if hit:
-            hit["source"] = "SXData"
-            candidates.append(hit)
+            hit["source"] = provider
+            if hit.get("pick"):
+                candidates.append(hit)
+            else:
+                watch_candidates.append(hit)
             bars_by_code[info["code"]] = bars
         if idx % 200 == 0 or idx == total_stocks:
             _set_progress(f"正在匹配全形态条件 {idx}/{total_stocks}（初筛命中 {len(candidates)} 只）",
                           idx, total_stocks, len(candidates))
 
     selected, cap_ex, risk_ex = _finalize_candidates(
-        candidates, bars_by_code, pd.Timestamp(latest_iso).date(), total_stocks, scanned, True, meta_by_code
+        candidates, bars_by_code, pd.Timestamp(latest_iso).date(), total_stocks, scanned, True,
+        meta_by_code, existing_pool=existing_pool, watch_candidates=watch_candidates,
     )
     return latest_iso, total_stocks, scanned, selected, cap_ex, risk_ex, True
 
@@ -419,10 +557,12 @@ def build(overwrite=True):
         universe = fetch_all_a_shares(day)
         total = len(universe)
         BARS_DIR.mkdir(parents=True, exist_ok=True)
+        existing_pool = load_pool()
         counter_lock = Lock()
         done = 0
         scanned = 0
         candidates = []
+        watch_candidates = []
         bars_by_code = {}
 
         def process(stock):
@@ -448,7 +588,8 @@ def build(overwrite=True):
             ok = False
             if data and data.get("adjusted") and data["adjusted"][-1][0] == str(day):
                 ok = True
-                hit = evaluate_bars(code, name, data["adjusted"], data.get("volume") or {}, str(day))
+                hit = evaluate_bars(code, name, data["adjusted"], data.get("volume") or {}, str(day),
+                                    include_watch=(code in existing_pool))
                 if hit:
                     hit["source"] = data.get("source", "腾讯财经")
             with counter_lock:
@@ -456,7 +597,10 @@ def build(overwrite=True):
                 if ok:
                     scanned += 1
                 if hit:
-                    candidates.append(hit)
+                    if hit.get("pick"):
+                        candidates.append(hit)
+                    else:
+                        watch_candidates.append(hit)
                     bars_by_code[code] = data["adjusted"]
                 if done % 25 == 0 or done == total:
                     _set_progress(
@@ -468,21 +612,32 @@ def build(overwrite=True):
             list(pool.map(process, universe))
 
         selected, cap_ex, risk_ex = _finalize_candidates(
-            candidates, bars_by_code, day, total, scanned, False
+            candidates, bars_by_code, day, total, scanned, False,
+            existing_pool=existing_pool, watch_candidates=watch_candidates,
         )
         day_str = str(day)
 
+    if not total or scanned<.9*total or not selected:
+        raise ValueError("Incomplete scan, old report retained")
+    save_pool(selected, day_str)
     report = dict(
         day=day_str,
         universe=total,
         scanned=scanned,
         rows=selected,
+        retained_count=sum(1 for r in selected if r.get("retained")),
         cap_excluded_count=cap_ex,
         risk_excluded_count=risk_ex,
         relay=relay,
+        provider=selected[0].get("source") if relay else None,
         updated=datetime.now(CHINA_TIME).strftime("%Y-%m-%d %H:%M"),
     )
     save(REPORT, report)
+    try:
+        import selection_backtest
+        selection_backtest.archive_selection("duckhead", report)
+    except Exception:
+        pass
     return report
 
 

@@ -75,6 +75,7 @@ CHINA_TIME = timezone(timedelta(hours=8))
 TUSHARE_TOKEN_FILE = Path(__file__).resolve().with_name(".tushare-token")
 OPENAI_KEY_FILE = Path(__file__).resolve().with_name(".openai-key")
 SOURCE_LABELS = {
+    "mcp": "Tushare MCP 优先（前复权，分钟行情按权限回退）",
     "sxdata": "SXData Tushare（前复权，分钟行情）",
     "tencent": "腾讯财经（前复权）",
     "tushare": "Tushare MCP（日线，按腾讯财经前复权口径调整）",
@@ -684,6 +685,10 @@ def duckhead_view():
     return Path(__file__).with_name("duckhead_view.html").read_text(encoding="utf8")
 
 
+def backtest_view():
+    return Path(__file__).with_name("backtest_view.html").read_text(encoding="utf8")
+
+
 DASHBOARD = """<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -748,9 +753,11 @@ details{padding:12px 16px;margin-top:16px} details p{margin-top:8px} summary{cur
 <a href="#etf" aria-current="page">ETF</a>
 <a href="#stocks">钱+体态选妃</a>
 <a href="#duckhead">纯体态选妃</a>
+<a href="#backtest">选妃回测</a>
 </nav>
 __STOCK_VIEW__
 __DUCKHEAD_VIEW__
+__BACKTEST_VIEW__
 <div id="etf-view">
 <header><h1>__PRODUCT__</h1><div><p>__DATE__ · __COUNT__ 只取得技术数据</p>
 <div class="refreshBar"><button id="refresh" type="button">↻ 刷新行情</button>
@@ -783,10 +790,12 @@ __MODEL__
 <script>
 function showMarket() {
   const hash = location.hash;
-  const active = hash === '#stocks' ? '#stocks' : hash === '#duckhead' ? '#duckhead' : '#etf';
+  const active = hash === '#stocks' ? '#stocks' : hash === '#duckhead' ? '#duckhead' : hash === '#backtest' ? '#backtest' : '#etf';
   document.getElementById('stocks-view').hidden = active !== '#stocks';
   const duck = document.getElementById('duckhead-view');
   if (duck) duck.hidden = active !== '#duckhead';
+  const bt = document.getElementById('backtest-view');
+  if (bt) bt.hidden = active !== '#backtest';
   document.getElementById('etf-view').hidden = active !== '#etf';
   for (const link of document.querySelectorAll('.market-tabs a')) {
     if (link.hash === active) link.setAttribute('aria-current', 'page');
@@ -1136,12 +1145,17 @@ def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alert
                 .replace("__ROWS__", table).replace("__MODEL__", model))
     path.parent.mkdir(parents=True, exist_ok=True)
     if frames is not None:
-        document = document.replace("腾讯财经同日复权价差调整", "SXData 复权因子调整").replace("腾讯财经", "SXData")
+        document = document.replace("腾讯财经同日复权价差调整", "复权因子调整")
         import etf_history
-        document = etf_history.enrich(document, cutoff)
+        try:
+            document = etf_history.enrich(document, cutoff)
+        except FileNotFoundError:
+            document = document.replace("__STUDY__", "").replace("__CANDLES__", "")
     else:
         document = document.replace("__STUDY__", "").replace("__CANDLES__", "")
-    document = document.replace("__STOCK_VIEW__", stock_view()).replace("__DUCKHEAD_VIEW__", duckhead_view())
+    document = (document.replace("__STOCK_VIEW__", stock_view())
+                .replace("__DUCKHEAD_VIEW__", duckhead_view())
+                .replace("__BACKTEST_VIEW__", backtest_view()))
     path.write_text(document, encoding="utf-8")
 
 
@@ -1332,7 +1346,7 @@ def main():
                         help="行情截止日，默认北京时间当天")
     parser.add_argument("--model", default=os.getenv("OPENAI_MODEL", "gpt-5-mini"))
     parser.add_argument("--source", choices=tuple(SOURCE_LABELS),
-                        help="ETF 日线均为前复权，默认腾讯财经，盘中模式默认 Tushare")
+                        help="ETF 日线均为前复权，已配置令牌时默认 Tushare MCP")
     parser.add_argument("--no-ai", action="store_true", help="只生成指标报告")
     parser.add_argument("--require-current", action="store_true",
                         help="看板刷新时仅接受当日完整行情")
@@ -1347,15 +1361,20 @@ def main():
         args.realtime = True
         args.no_ai = True
     if args.source is None:
-        args.source = "tushare" if args.realtime else "tencent"
-    if args.source == "sxdata":
-        if args.as_of or args.watch:
+        import market_mcp
+        args.source = "mcp" if market_mcp.configured() else ("tushare" if args.realtime else "tencent")
+    if args.source in ("mcp","sxdata"):
+        if args.source == "sxdata" and (args.as_of or args.watch):
             parser.error("SXData 实时模式请通过 ETF.cmd 启动")
-        args.realtime = args.no_ai = True
+        args.realtime = not args.as_of
+        if args.source == "sxdata":
+            args.no_ai = True
     elif args.realtime and (args.source != "tushare" or args.as_of):
         parser.error("--realtime 需要 Tushare 数据源及默认的当天日期")
     if args.html and args.output.resolve() == args.html.resolve():
         parser.error("--html 和 --output 必须使用不同的文件")
+    if args.watch and args.source == "mcp":
+        return watch(args, parser)
     if args.watch:
         try:
             import mcp
@@ -1423,9 +1442,9 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
 
     frames = None
     margins = {}
-    if args.source == "sxdata":
+    if args.source in ("mcp","sxdata"):
         import sxfeed
-        adjusted_daily, frames, quotes = sxfeed.snapshot(cutoff)
+        adjusted_daily, frames, quotes = sxfeed.snapshot(cutoff, codes)
         adjustments = {c: dict.fromkeys(b.time.dt.normalize(), 0.) for c,b in frames.items()}
         try:
             margins = sxfeed.margin_summary(cutoff, codes)
@@ -1475,7 +1494,7 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
                 result = tushare[code]
                 if isinstance(result, str):
                     raise ValueError(result)
-            elif args.source == "sxdata":
+            elif args.source in ("mcp","sxdata"):
                 result = metrics(adjusted_daily[code], cutoff, quotes.get(code))
                 if code not in quotes and result["行情日期"] != str(cutoff):
                     result["1日涨跌%"] = None
@@ -1513,8 +1532,10 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
     summary = ("自选 ETF · " + " · ".join(f"{label} {count} 只" for label, count in reversal_counts.items())
                + f" · 缺少盘中走势 {len(codes) - sum(reversal_counts.values())} 只")
     if frames is not None:
-        missing = "、".join(c for c in codes if c not in quotes)
-        summary = f"SXData · 当日分钟行情 {len(quotes)}/{len(codes)}" + (f" · 仅日线 {missing}" if missing else "") + " · " + summary
+        covered = {code for code, frame in frames.items()
+                   if not frame.empty and (frame["day"] == cutoff).any()}
+        missing = "、".join(c for c in codes if c not in covered)
+        summary = f"{source_label} · 当日分钟行情 {len(covered)}/{len(codes)}" + (f" · 仅日线 {missing}" if missing else "") + " · " + summary
     print(summary, flush=True)
     if args.watch and args.realtime:
         now = datetime.now(CHINA_TIME)
@@ -1540,7 +1561,7 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
     report.extend([
         "## MACD 金叉 / 死叉", "",
         "按前复权收盘价计算 MACD (12,26,9)。每个周期检查最新一根已结束 K 线，时间为北京时间。", "",
-        ("30 和 60 分钟采用 SXData 复权因子调整。" if frames is not None else "30 和 60 分钟收盘价采用腾讯财经同日复权价差调整。"), "",
+        ("30 和 60 分钟采用复权因子调整。" if frames is not None else "30 和 60 分钟收盘价采用腾讯财经同日复权价差调整。"), "",
         "| ETF | 日线 | 30 分钟 | 60 分钟 |", "| --- | --- | --- | --- |",
     ])
     for code, signals in macd_alerts:

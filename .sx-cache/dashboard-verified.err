@@ -1,0 +1,71 @@
+127.0.0.1 - - [28/Dec/2026 14:50:17] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:50:17] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:50:17] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:50:18] "GET /duckhead HTTP/1.1" 200 -
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1665, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1375, in main
+    return run_report(args, parser)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1438, in run_report
+    adjusted_daily, frames, quotes = sxfeed.snapshot(cutoff)
+                                     ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\sxfeed.py", line 258, in snapshot
+    raise RuntimeError("无盘中数据")
+RuntimeError: 无盘中数据
+127.0.0.1 - - [28/Dec/2026 14:52:33] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:52:33] "GET /backtest HTTP/1.1" 200 -
+Exception in thread Thread-1 (monitor):
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 102, in refresh
+    subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+  File "C:\Program Files\Python312\Lib\subprocess.py", line 573, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['C:\\Program Files\\Python312\\python.exe', 'etf_analysis.py', '--source', 'tencent', '--no-ai', '--require-current', '--output', 'C:\\Users\\dxr\\Codex\\.report-1c85f5dfeee54ab8ab712451cb0a820d.md', '--html', 'C:\\Users\\dxr\\Codex\\.report-1c85f5dfeee54ab8ab712451cb0a820d.html']' returned non-zero exit status 1.
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 107, in refresh
+    subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+  File "C:\Program Files\Python312\Lib\subprocess.py", line 573, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['C:\\Program Files\\Python312\\python.exe', 'etf_analysis.py', '--source', 'tencent', '--no-ai', '--require-current', '--output', 'C:\\Users\\dxr\\Codex\\.report-1c85f5dfeee54ab8ab712451cb0a820d.md', '--html', 'C:\\Users\\dxr\\Codex\\.report-1c85f5dfeee54ab8ab712451cb0a820d.html']' returned non-zero exit status 2.
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 135, in monitor
+    refresh()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 119, in refresh
+    print("当日行情未齐，保留上次数据", flush=True)
+OSError: [Errno 22] Invalid argument
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\threading.py", line 1075, in _bootstrap_inner
+    self.run()
+  File "C:\Program Files\Python312\Lib\threading.py", line 1012, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 137, in monitor
+    print("刷新失败，保留原报告", exc, flush=True)
+OSError: [Errno 22] Invalid argument
+127.0.0.1 - - [28/Dec/2026 14:52:52] "GET /duckhead HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:52:54] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:52:56] "GET /duckhead HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:52:58] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:53:58] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:54:58] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:55:58] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:56:59] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:57:57] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:57:57] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:00] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:03] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:06] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:09] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:12] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:15] "GET /stocks HTTP/1.1" 200 -

@@ -105,6 +105,204 @@ def cup(c,h,l,v):
 BOTTOM_START = "横盘挖坑首阳"
 SHRINK_HARAMI = "低位缩量孕线"
 SHRINK_HOLD = "放量后缩量不破低"
+N_TWO_LEGS = "N字前两笔"
+N_CONFIRM = "N字止跌确认"
+VOL_PRICE_HEALTHY = "量价齐升(未透支)"
+N_WATCH_PATTERNS = {
+    N_TWO_LEGS, N_CONFIRM, "N字起步", "N字涨停", "涨停回马枪",
+    SHRINK_HOLD, "缩量回踩", "老鸭头",
+}
+DEFAULT_WATCH_DAYS = 5
+N_WATCH_DAYS = 10
+WATCH_STOP_LOSS = -8.0
+WATCH_TAKE_PROFIT = 20.0
+
+
+def _kdj_latest(c, h, l, n=9):
+    """Compute latest (K, D, J) using standard (9, 3, 3) KDJ recursion."""
+    if len(c) < n:
+        return None, None, None
+    k_val, d_val = 50.0, 50.0
+    start = max(n - 1, len(c) - 60)
+    for i in range(start, len(c)):
+        low_n = float(np.min(l[i - n + 1:i + 1]))
+        high_n = float(np.max(h[i - n + 1:i + 1]))
+        rsv = 50.0 if high_n <= low_n else (float(c[i]) - low_n) / (high_n - low_n) * 100.0
+        k_val = (2.0 * k_val + rsv) / 3.0
+        d_val = (2.0 * d_val + k_val) / 3.0
+    j_val = 3.0 * k_val - 2.0 * d_val
+    return k_val, d_val, j_val
+
+
+def n_first_two_legs(o, c, h, l, v, m20, code):
+    """Detect N-shape first two legs (大涨启动 + 缩量回调不破关键支撑) and optional stop-fall confirmation."""
+    n = len(c)
+    if n < 22 or not np.all(np.isfinite(v[-21:]) & (v[-21:] > 0)):
+        return False, False
+    limit = 0.30 if code.startswith(("4", "8", "92")) else 0.20 if code.startswith(("30", "68")) else 0.10
+    avg20_v = float(v[-21:-1].mean())
+    vol_5_recent = float(v[-5:].mean())
+    vol_5_prior = float(v[-10:-5].mean()) if n >= 10 else vol_5_recent
+    m6_last = float(c[-6:].mean())
+    m20_last = float(m20[-1]) if np.isfinite(m20[-1]) else None
+
+    # Auxiliary stop-fall / oversold confirmation signals on the latest bar
+    k_val, _, j_val = _kdj_latest(c, h, l, 9)
+    kdj_ok = (j_val is not None) and (j_val < 0 or (j_val < 10 and k_val < 20))
+    rng = float(h[-1] - l[-1])
+    body = abs(float(c[-1] - o[-1]))
+    lower_shadow = min(float(o[-1]), float(c[-1])) - float(l[-1])
+    doji_ok = rng > 0 and body <= rng * 0.25 and body <= float(o[-1]) * 0.015
+    hammer_ok = rng > 0 and lower_shadow >= 2.0 * max(body, float(o[-1]) * 0.003) and lower_shadow >= rng * 0.45
+    bias6 = (float(c[-1]) / m6_last - 1.0) * 100.0 if m6_last > 0 else 0.0
+    bias20 = (float(c[-1]) / m20_last - 1.0) * 100.0 if (m20_last and m20_last > 0) else 0.0
+    bias_ok = (bias6 < -5.0) or (bias20 < -5.0)
+    aux_confirmed = bool(kdj_ok or doji_ok or hammer_ok or bias_ok)
+
+    # Scan surge day k occurring 2..10 trading days ago
+    for d in range(2, 11):
+        k = n - 1 - d
+        if k < 6:
+            break
+        prev_c = float(c[k - 1])
+        if prev_c <= 0:
+            continue
+        is_limit_up = abs(float(c[k]) - prev_c * (1.0 + limit)) <= 0.006 and float(c[k]) >= float(h[k]) - 1e-6
+        surge_price = (float(c[k]) > float(o[k]) and float(c[k]) >= prev_c * 1.05 - 1e-10) or is_limit_up
+        if not surge_price:
+            continue
+        prior5_v = float(v[k - 5:k].mean())
+        surge_vol = (float(v[k]) >= 2.0 * float(v[k - 1]) - 1e-10) or (prior5_v > 0 and float(v[k]) >= 1.5 * prior5_v - 1e-10)
+        if not surge_vol:
+            continue
+
+        # 缩量程度: latest <= 50% of surge vol OR <= 80% of 20d avg vol, and pullback avg <= 75% of surge vol
+        pull_v = v[k + 1:]
+        shrink_level = (float(v[-1]) <= 0.50 * float(v[k]) + 1e-10) or (avg20_v > 0 and float(v[-1]) <= 0.80 * avg20_v + 1e-10)
+        if not shrink_level or float(pull_v.mean()) > 0.75 * float(v[k]) + 1e-10:
+            continue
+
+        # 缩量形态: monotonically shrinking on short pullback OR recent 2d shrinking / 5d < prior 5d
+        if d <= 3:
+            shrink_trend = bool(np.all(np.diff(v[k:]) <= 0) and float(v[-1]) < float(v[k]))
+        else:
+            shrink_trend = bool((float(v[-1]) <= float(v[-2]) and float(v[-1]) < float(v[k + 1])) or (vol_5_recent < vol_5_prior))
+        if not shrink_trend:
+            continue
+
+        # 回调幅度: pullback 1%..15% below peak close since surge day
+        peak_c = float(np.max(c[k:-1]))
+        if peak_c <= 0:
+            continue
+        drawdown = (float(c[-1]) / peak_c - 1.0) * 100.0
+        if not (-15.0 - 1e-9 <= drawdown <= -1.0 + 1e-9):
+            continue
+
+        # 支撑锚定: hold surge midpoint, surge open, or MA20 without breaking surge low by >2%
+        min_pull_c = float(np.min(c[k + 1:]))
+        min_pull_l = float(np.min(l[k + 1:]))
+        if min_pull_l < float(l[k]) * 0.98 - 1e-10:
+            continue
+        mid_body = (float(o[k]) + float(c[k])) / 2.0
+        hold_mid = min_pull_c >= mid_body * 0.995 - 1e-10
+        hold_open = min_pull_c >= float(o[k]) * 0.99 - 1e-10
+        hold_ma20 = (m20_last is not None and float(c[-1]) >= m20_last * 0.985 - 1e-10
+                     and min_pull_l <= m20_last * 1.03 + 1e-10)
+        if not (hold_mid or hold_open or hold_ma20):
+            continue
+
+        return True, aux_confirmed
+    return False, False
+
+
+def healthy_volume_price(o, c, h, l, v, m5, m10, m20):
+    """Volume-price rising together with moderate volume expansion and non-overextended gains."""
+    n = len(c)
+    if n < 21 or not np.all(np.isfinite(v[-10:]) & (v[-10:] > 0)):
+        return False
+    if not (np.isfinite(m5[-1]) and np.isfinite(m10[-1]) and np.isfinite(m20[-1]) and m20[-1] > 0):
+        return False
+    # 1. Price rising steadily & above moving averages
+    ret3 = (float(c[-1]) / float(c[-4]) - 1.0) * 100.0 if float(c[-4]) > 0 else 0.0
+    if not (1.5 <= ret3 < 15.0):
+        return False
+    if not (float(c[-1]) > float(c[-2]) and float(c[-1]) >= float(o[-1]) * 0.995):
+        return False
+    if not (float(c[-1]) > float(m5[-1]) >= float(m10[-1]) * 0.995 and float(c[-1]) > float(m20[-1])):
+        return False
+    # 2. Gains not overextended (5d < 15%, 10d < 22%, 20d < 25%, BIAS20 <= 12%)
+    ret5 = (float(c[-1]) / float(c[-6]) - 1.0) * 100.0 if float(c[-6]) > 0 else 0.0
+    ret10 = (float(c[-1]) / float(c[-11]) - 1.0) * 100.0 if float(c[-11]) > 0 else 0.0
+    ret20 = (float(c[-1]) / float(c[-21]) - 1.0) * 100.0 if float(c[-21]) > 0 else 0.0
+    bias20 = (float(c[-1]) / float(m20[-1]) - 1.0) * 100.0
+    if ret5 >= 15.0 or ret10 >= 22.0 or ret20 >= 25.0 or bias20 > 12.0:
+        return False
+    # 3. Moderate sustained volume expansion (not a 1-day blow-off spike) + up-day vol > down-day vol
+    prior5_v = float(v[-8:-3].mean())
+    recent3_v = float(v[-3:].mean())
+    prev5_v = float(v[-6:-1].mean())
+    if prior5_v <= 0 or prev5_v <= 0:
+        return False
+    vol_step = recent3_v / prior5_v
+    day_ratio = float(v[-1]) / prev5_v
+    if not (1.10 <= vol_step <= 2.20 and 0.95 <= day_ratio <= 2.60):
+        return False
+    chg = np.diff(c[-10:])
+    vols = v[-9:]
+    up_v = vols[chg > 0]
+    dn_v = vols[chg < 0]
+    if len(up_v) == 0:
+        return False
+    if len(dn_v) > 0 and float(up_v.mean()) <= float(dn_v.mean()):
+        return False
+    return True
+
+
+def watch_pool_limit(patterns) -> int:
+    """N-shape / pullback-setup picks stay in watch pool up to 10 trading days; others 5 trading days."""
+    pats = set(patterns or [])
+    return N_WATCH_DAYS if (pats & N_WATCH_PATTERNS) else DEFAULT_WATCH_DAYS
+
+
+def should_retain_watch(row: dict, entry_info: dict, bars: list) -> tuple:
+    """Evaluate whether a previously selected stock stays in the observation pool.
+
+    Returns (keep: bool, watch_days: int, watch_limit: int, watch_gain: float | None).
+    """
+    entry_day = str(entry_info.get("entry_day") or "")
+    entry_price = entry_info.get("entry_price")
+    entry_patterns = list(entry_info.get("entry_patterns") or [])
+    watch_limit = int(entry_info.get("watch_limit") or watch_pool_limit(entry_patterns))
+
+    price = row.get("price")
+    watch_gain = None
+    if price and entry_price and entry_price > 0:
+        watch_gain = round((float(price) / float(entry_price) - 1.0) * 100.0, 2)
+
+    # Count trading sessions strictly after entry_day (0 on entry_day itself)
+    watch_days = sum(1 for b in (bars or []) if str(b[0]) > entry_day) if entry_day else 0
+
+    # 1. Any risk/technical exclusion immediately removes it from watch pool
+    if row.get("excluded"):
+        return False, watch_days, watch_limit, watch_gain
+    # 2. If it freshly triggers any pattern today (and isn't excluded), keep it
+    if row.get("pick"):
+        return True, watch_days, max(watch_limit, watch_pool_limit(row.get("patterns"))), watch_gain
+    # 3. Stop-loss exit: drop > 8% below entry price
+    if watch_gain is not None and watch_gain <= WATCH_STOP_LOSS:
+        return False, watch_days, watch_limit, watch_gain
+    # 4. Take-profit exit: already rallied >= +20% without a new setup
+    if watch_gain is not None and watch_gain >= WATCH_TAKE_PROFIT:
+        return False, watch_days, watch_limit, watch_gain
+    # 5. Break below MA20 by >3% while down >5% from entry
+    if bars and len(bars) >= 20 and price and watch_gain is not None and watch_gain <= -5.0:
+        ma20 = sum(float(b[2]) for b in bars[-20:]) / 20.0
+        if float(price) < ma20 * 0.97:
+            return False, watch_days, watch_limit, watch_gain
+    # 6. Time-window exit: exceeded max observation trading days
+    if watch_days > watch_limit:
+        return False, watch_days, watch_limit, watch_gain
+    return True, watch_days, watch_limit, watch_gain
 
 
 def shrink_hold(o, c, l, v):
@@ -305,6 +503,13 @@ def match_patterns(df, volume, code):
                         and arc[4]>arc[2]*1.04 and c[-1]>max(h[-11:-1])):
                     hits.append("圆弧底")
         m5,m10,m20,m60 = [close.rolling(n).mean().to_numpy() for n in (5,10,20,60)]
+        if healthy_volume_price(o, c, h, l, v, m5, m10, m20):
+            hits.append(VOL_PRICE_HEALTHY)
+        n_hit, n_confirm = n_first_two_legs(o, c, h, l, v, m20, code)
+        if n_hit:
+            hits.append(N_TWO_LEGS)
+            if n_confirm:
+                hits.append(N_CONFIRM)
         cross = (m5[1:]>m10[1:]) & (m5[:-1]<=m10[:-1])
         if cross[-1] and rising and c[-1] >= o[-1] and m10[-1] >= m10[-5] * .99:
             hits.append("金叉起步")
@@ -319,7 +524,6 @@ def match_patterns(df, volume, code):
             bull = (m5>m10)&(m10>m20)&(m20>m60)
             if (bull[-1] and all(m[-1]>m[-4] for m in (m5,m10,m20,m60))
                     and m5[-1]-m60[-1]>m5[-4]-m60[-4]):
-                hits.append("均线多头排列")
                 start = np.flatnonzero(~bull)[-1]+1
                 for n,ma in ((10,m10),(20,m20)):
                     if (start<len(c)-2 and np.all(l[start:-1]>ma[start:-1]*1.01)

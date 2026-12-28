@@ -1,0 +1,41 @@
+127.0.0.1 - - [28/Dec/2026 14:49:54] "GET / HTTP/1.1" 200 -
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 55705)
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Program Files\Python312\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 436, in handle
+    self.handle_one_request()
+  File "C:\Program Files\Python312\Lib\http\server.py", line 424, in handle_one_request
+    method()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 189, in do_GET
+    return self.backtest()
+           ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 172, in backtest
+    payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+                         ^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 520, in snapshot
+    "stocks": _evaluate_source("stocks", "钱+体态选妃", bars, preview),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\selection_backtest.py", line 419, in _evaluate_source
+    "support_alert": item["support_alert"],
+                     ~~~~^^^^^^^^^^^^^^^^^
+KeyError: 'support_alert'
+----------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1665, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1375, in main
+    return run_report(args, parser)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1438, in run_report
+    adjusted_daily, frames, quotes = sxfeed.snapshot(cutoff)
+                                     ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\sxfeed.py", line 258, in snapshot
+    raise RuntimeError("无盘中数据")
+RuntimeError: 无盘中数据

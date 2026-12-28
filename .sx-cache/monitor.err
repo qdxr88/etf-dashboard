@@ -1,0 +1,288 @@
+127.0.0.1 - - [24/Dec/2026 10:50:51] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 10:51:12] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 10:51:14] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 10:51:16] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 10:51:18] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 10:51:32] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ValueError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:12:27] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:12:27] code 404, message Not Found
+127.0.0.1 - - [24/Dec/2026 11:12:27] "GET /favicon.ico HTTP/1.1" 404 -
+WARNING:root:800005 日线获取失败（ValueError）
+127.0.0.1 - - [24/Dec/2026 11:12:43] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:13:00] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:13:00] code 404, message Not Found
+127.0.0.1 - - [24/Dec/2026 11:13:00] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [24/Dec/2026 11:13:19] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:13:20] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:13:35] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:13:35] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:14:35] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:15:02] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:15:22] "POST /refresh HTTP/1.1" 204 -
+127.0.0.1 - - [24/Dec/2026 11:15:22] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:15:25] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:15:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:15:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:15:35] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:16:35] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:17:28] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:17:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:17:35] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:18:35] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:19:28] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:19:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:19:36] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:19:40] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:19:41] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:20:27] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:20:32] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:20:32] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:20:36] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:20:37] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:20:37] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:21:43] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:21:43] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:22:28] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:22:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:22:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:22:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:22:45] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:22:45] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:22:45] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:23:36] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:23:36] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:23:36] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:24:32] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:24:32] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:24:32] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:24:38] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:24:38] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:24:38] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:25:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:25:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:25:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:25:45] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:25:45] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:25:45] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:26:36] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:26:36] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:26:36] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:27:32] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:27:32] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:27:32] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:28:33] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:28:39] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:29:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:29:28] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:29:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:29:34] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:29:35] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:30:36] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:31:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:31:28] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 11:31:37] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:31:39] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 11:31:39] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 12:05:54] "POST /refresh HTTP/1.1" 204 -
+127.0.0.1 - - [24/Dec/2026 12:05:57] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:05:59] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:06:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:10:47] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:10:49] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 12:18:53] "POST /refresh HTTP/1.1" 204 -
+127.0.0.1 - - [24/Dec/2026 12:18:54] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:18:57] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:19:02] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:19:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:23:55] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:23:58] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:29:17] code 404, message Not Found
+127.0.0.1 - - [24/Dec/2026 12:29:17] "GET /.well-known/appspecific/com.chrome.devtools.json HTTP/1.1" 404 -
+127.0.0.1 - - [24/Dec/2026 12:29:19] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:29:20] code 404, message Not Found
+127.0.0.1 - - [24/Dec/2026 12:29:20] "GET /.well-known/appspecific/com.chrome.devtools.json HTTP/1.1" 404 -
+WARNING:root:800005 日线获取失败（ProxyError）
+127.0.0.1 - - [24/Dec/2026 12:29:27] "POST /refresh HTTP/1.1" 204 -
+127.0.0.1 - - [24/Dec/2026 12:29:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:29:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:29:30] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:32:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [24/Dec/2026 12:32:30] "GET / HTTP/1.1" 200 -
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1486, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1217, in main
+    return run_report(args, parser)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\etf_analysis.py", line 1279, in run_report
+    adjusted_daily, frames, quotes = sxfeed.snapshot(cutoff)
+                                     ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\sxfeed.py", line 70, in snapshot
+    minutes = pd.concat(pool.map(fetch, [codes[i:i+18] for i in range(0,len(codes),18)]))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\site-packages\pandas\core\reshape\concat.py", line 407, in concat
+    objs, keys, ndims = _clean_keys_and_objs(objs, keys)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\site-packages\pandas\core\reshape\concat.py", line 805, in _clean_keys_and_objs
+    objs = list(objs)
+           ^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\concurrent\futures\_base.py", line 619, in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\concurrent\futures\_base.py", line 317, in _result_or_cancel
+    return fut.result(timeout)
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\concurrent\futures\_base.py", line 456, in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\concurrent\futures\_base.py", line 401, in __get_result
+    raise self._exception
+  File "C:\Program Files\Python312\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\sxfeed.py", line 68, in fetch
+    return api("rt_etf_min", ts_code=",".join(map(e.etf_ts_code,batch)), freq="1MIN")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\dxr\Codex\sxfeed.py", line 29, in api
+    raise RuntimeError(name + " unavailable") from None
+RuntimeError: rt_etf_min unavailable
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ValueError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ReadTimeout）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）
+WARNING:root:800005 日线获取失败（ProxyError）

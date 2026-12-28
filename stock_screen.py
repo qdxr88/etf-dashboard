@@ -15,8 +15,10 @@ import requests
 
 import sxfeed
 import flow_history
+import eastmoney_flow
+import ths_flow
 import stock_risks
-from stock_patterns import BOTTOM_START, match_patterns
+from stock_patterns import BOTTOM_START, VOL_PRICE_HEALTHY, match_patterns, should_retain_watch, watch_pool_limit
 from divergence import divergence
 from etf_analysis import CHINA_TIME, macd_lines, tencent_daily
 
@@ -32,7 +34,6 @@ MONTH_GAIN_LIMIT = 35
 MIN_MARKET_CAP = 50
 MIN_FLOAT_CAP = 50
 MAX_MARKET_CAP = 3000
-SUPPORT = "历史支撑位"
 lock = Lock()
 error = ""
 last_attempt = 0
@@ -144,12 +145,13 @@ def sina_daily(code, day, start):
 
 
 def download(code, day, start, relay):
-    source = "SXData" if relay else "腾讯财经"
+    source = "Tushare MCP" if relay else "腾讯财经"
     if relay:
         exchange = "SH" if code.startswith("6") else "SZ" if code.startswith(("0","3")) else "BJ"
         params = dict(ts_code=f"{code}.{exchange}", start_date=start.strftime("%Y%m%d"),
                       end_date=day.strftime("%Y%m%d"))
         raw = sxfeed.api("daily", **params).sort_values("trade_date")
+        source = raw.attrs.get("provider",source)
         factors = sxfeed.api("adj_factor", **params).set_index("trade_date").adj_factor
         frame = raw.set_index("trade_date")[prices].astype(float)
         factor = factors.reindex(frame.index).astype(float)
@@ -317,32 +319,6 @@ def recent_double_top(bars):
     return None
 
 
-def historical_support(df):
-    """Match today's close against previously tested swing lows, excluding today."""
-    day = pd.Timestamp(df.day.iloc[-1])
-    start = (day - pd.DateOffset(years=3)).date().isoformat()
-    history = df.iloc[:-1]
-    history = history[history.day >= start]
-    if len(history) < 120:
-        return None
-    price = float(df.close.iloc[-1])
-    percentile = float((history.close <= price).mean()) * 100
-    if percentile > 10:
-        return None
-    # A trough is only eligible after a rebound and ten sessions of history.
-    low = history.low
-    rebound = history.close.iloc[::-1].cummax().iloc[::-1].shift(-1)
-    distance = price / low - 1
-    eligible = (low.eq(low.rolling(11, center=True).min()) &
-                (rebound >= low * 1.05) & (distance.abs() <= .03 + 1e-10))
-    candidates = distance.where(eligible).iloc[:-9].dropna()
-    if candidates.empty:
-        return None
-    index = candidates.abs().idxmin()
-    return dict(day=history.day.loc[index], price=float(low.loc[index]),
-                distance=float(distance.loc[index])*100, percentile=percentile,
-                sessions=len(history))
-
 
 def signals(bars, volume, code):
     df = pd.DataFrame(bars, columns=["day", *prices])
@@ -362,6 +338,9 @@ def signals(bars, volume, code):
         result["gain"] = 100 * (price / close.iloc[-11] - 1)
     if len(df) >= 21:
         result["gain20"] = 100 * (price / close.iloc[-21] - 1)
+        ma20 = float(close.tail(20).mean())
+        if ma20 > 0:
+            result["bias20"] = round(100 * (price / ma20 - 1), 2)
         result["macd_contraction"] = macd_contraction(close)
     if len(df) >= 22:
         # The run-up must precede the candle, even when it closes lower.
@@ -379,9 +358,6 @@ def signals(bars, volume, code):
         cutoff = (pd.Timestamp(result["date"]) - pd.DateOffset(years=3)).date().isoformat()
         result["percentile"] = 100 * float((close[df.day >= cutoff] <= price).mean())
     result["patterns"], result["weekly"] = match_patterns(df, volume, code)
-    result["support"] = historical_support(df)
-    if result["support"]:
-        result["patterns"].append(SUPPORT)
     return result
 
 
@@ -424,6 +400,7 @@ def apply_selection(row, day):
     row["extended_excluded"] = bool(row["patterns"] and row.get("gain60", 0) >= 50 - 1e-10
                                     and row["price"] >= .90 * row["high60"])
     row["percentile_excluded"] = bool(row["patterns"] and row.get("percentile", 0) >= 80)
+    row["chip_excluded"] = bool(row["patterns"] and row.get("chip_risk"))
     row["float_cap_excluded"] = bool(row["patterns"] and row.get("float_cap") is not None
                                      and row["float_cap"] < MIN_FLOAT_CAP - 1e-10)
     row["cap_excluded"] = bool(row["patterns"] and row.get("cap") is not None
@@ -435,11 +412,10 @@ def apply_selection(row, day):
                        or row["macd_excluded"] or row["shadow_excluded"] or row["month_excluded"]
                        or row["overhead_excluded"] or row["special_high_excluded"]
                        or row["double_top_excluded"] or row["extended_excluded"]
-                       or row["percentile_excluded"] or row["float_cap_excluded"]
-                       or row["cap_excluded"] or row["risk_excluded"])
+                       or row["percentile_excluded"] or row["chip_excluded"]
+                       or row["float_cap_excluded"] or row["cap_excluded"] or row["risk_excluded"])
     row["pick"] = bool(row["patterns"]) and not row["excluded"]
     row["bottom_alert"] = row["pick"] and BOTTOM_START in row["patterns"]
-    row["support_alert"] = row["pick"] and SUPPORT in row["patterns"]
 
 
 def load_pool():
@@ -455,8 +431,14 @@ def load_pool():
             report = json.loads(REPORT.read_text(encoding="utf8"))
             day = report.get("day", "")
             return {
-                r["code"]: dict(code=r["code"], name=r.get("name", r["code"]),
-                                entry_day=r.get("entry_day") or day)
+                r["code"]: dict(
+                    code=r["code"],
+                    name=r.get("name", r["code"]),
+                    entry_day=r.get("entry_day") or day,
+                    entry_price=r.get("entry_price") or r.get("price"),
+                    entry_patterns=list(r.get("entry_patterns") or r.get("patterns") or []),
+                    watch_limit=r.get("watch_limit") or watch_pool_limit(r.get("patterns")),
+                )
                 for r in report.get("selected", [])
                 if r.get("code")
             }
@@ -467,33 +449,112 @@ def load_pool():
 
 def save_pool(selected, day):
     data = {
-        r["code"]: dict(code=r["code"], name=r.get("name", r["code"]),
-                        entry_day=r.get("entry_day") or day)
+        r["code"]: dict(
+            code=r["code"],
+            name=r.get("name", r["code"]),
+            entry_day=r.get("entry_day") or day,
+            entry_price=r.get("entry_price") or r.get("price"),
+            entry_patterns=list(r.get("entry_patterns") or r.get("patterns") or []),
+            watch_limit=int(r.get("watch_limit") or watch_pool_limit(r.get("entry_patterns") or r.get("patterns"))),
+        )
         for r in selected
     }
     save(POOL, data)
 
 
-def selected_rows(daily, two, three=(), retained=(), pool=None, day=None):
+def pool_broken(info, bars, price):
+    """Use the current adjusted price scale when the entry session is available."""
+    if not price:
+        return False
+    entry = next((float(b[2]) for b in bars if str(b[0]) == info.get("entry_day")), info.get("entry_price"))
+    if entry and price <= .92 * entry:
+        return True
+    closes = [float(b[2]) for b in bars[-21:]]
+    return (len(closes) == 21 and str(bars[-2][0]) > (info.get("entry_day") or "")
+            and all(closes[i] < .97 * sum(closes[i-19:i+1])/20 for i in (19,20)))
+
+
+def selected_rows(daily, two, three=(), retained=(), pool=None, day=None, bars_by_code=None):
+    pool = pool or {}
+    bars_by_code = bars_by_code or {}
     selected = {}
+    all_by_code = {}
     for period, rows in [(1, daily), (2, two), (3, three)]:
         for row in rows:
+            all_by_code.setdefault(row["code"], row)
             if not row["pick"]:
                 continue
-            item = selected.setdefault(row["code"], dict(row, periods=[], retained=False))
+            item = selected.setdefault(row["code"], dict(row, periods=[], retained=False, watch_only=False))
             item["periods"].append(period)
             item[f"flow{period}"] = row["flow"]
             item["rank"] = min(item["rank"], row["rank"])
     for row in retained:
+        all_by_code.setdefault(row["code"], row)
         if not row["pick"] or row["code"] in selected:
             continue
-        selected[row["code"]] = dict(row, periods=[], retained=True)
-    for item in selected.values():
-        if pool is not None and item["code"] in pool:
-            item["entry_day"] = pool[item["code"]].get("entry_day") or day or item.get("date")
-        elif day:
-            item["entry_day"] = day
-    return sorted(selected.values(), key=lambda r: (-len(r["patterns"]), bool(r.get("retained")), r["rank"]))
+        selected[row["code"]] = dict(row, periods=[], retained=True, watch_only=False)
+
+    # Enrich freshly picked rows with entry metadata
+    for code, item in selected.items():
+        if code in pool:
+            info = pool[code]
+            item["entry_day"] = info.get("entry_day") or day or item.get("date")
+            item["entry_price"] = info.get("entry_price") or item.get("price")
+            item["entry_patterns"] = list(dict.fromkeys([*(info.get("entry_patterns") or []), *(item.get("patterns") or [])]))
+            item["watch_limit"] = max(int(info.get("watch_limit") or watch_pool_limit(item["entry_patterns"])),
+                                      watch_pool_limit(item.get("patterns")))
+            _, w_days, w_lim, w_gain = should_retain_watch(item, info, bars_by_code.get(code))
+            item["watch_days"] = w_days
+            item["watch_limit"] = w_lim
+            item["watch_gain"] = w_gain
+        else:
+            item["entry_day"] = day or item.get("date")
+            item["entry_price"] = item.get("price")
+            item["entry_patterns"] = list(item.get("patterns") or [])
+            item["watch_days"] = 0
+            item["watch_limit"] = watch_pool_limit(item.get("patterns"))
+            item["watch_gain"] = 0.0
+
+    # Review every old holding independently of rank, even if a different pattern triggered.
+    for code, info in pool.items():
+        if code in selected and pool_broken(info, bars_by_code.get(code, []), selected[code].get("price")):
+            del selected[code]
+    for code, info in pool.items():
+        if code in selected or code not in all_by_code:
+            continue
+        row = dict(all_by_code[code])
+        probe = dict(row, patterns=list(info.get("entry_patterns") or ["留池观察"]))
+        if day:
+            apply_selection(probe, day)
+        row["excluded"] = probe.get("excluded", False)
+        row["risk_excluded"] = probe.get("risk_excluded", False)
+        _, w_days, w_lim, w_gain = should_retain_watch(row, info, bars_by_code.get(code))
+        if row["excluded"] or pool_broken(info, bars_by_code.get(code, []), row.get("price")):
+            continue
+        row.update(
+            periods=[],
+            retained=True,
+            watch_only=True,
+            entry_day=info.get("entry_day") or day or row.get("date"),
+            entry_price=info.get("entry_price") or row.get("price"),
+            entry_patterns=list(info.get("entry_patterns") or []),
+            watch_days=w_days,
+            watch_limit=w_lim,
+            watch_gain=w_gain,
+        )
+        selected[code] = row
+
+    return sorted(
+        selected.values(),
+        key=lambda r: (
+            bool(r.get("watch_only")),
+            VOL_PRICE_HEALTHY not in (r.get("patterns") or []),
+            not bool(r.get("chip_clear")),
+            -len(r.get("patterns") or []),
+            bool(r.get("retained")),
+            r["rank"],
+        ),
+    )
 
 
 def company_profile(code):
@@ -558,7 +619,7 @@ def market_caps(day, codes):
 
 
 def add_market_caps(report):
-    rows = [row for key in ("rows", "rows2", "rows3", "selected") for row in report[key]]
+    rows = [row for key in ("rows", "rows3", "selected") for row in report[key]]
     caps = market_caps(report["day"], dict.fromkeys(r["code"] for r in rows))
     for row in rows:
         info = caps.get(row["code"], {})
@@ -566,45 +627,125 @@ def add_market_caps(report):
         row["float_cap"] = info.get("float_cap")
 
 
-def build():
+def publish_screen(report, market):
+    """Publish only usable snapshots. Keep the preceding version for recovery."""
+    day = report["day"]
+    groups = [report[k] for k in ("rows", "rows3", "buy1", "buy3") if k in report]
+    if (any(len(group) != RANK_LIMIT for group in groups)
+            or not report["universe"] or report["scanned"] < .95 * report["universe"]
+            or not report["selected"]):
+        raise ValueError("Incomplete screen")
+    previous = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
+    if previous.get("day", "") > day:
+        raise ValueError("Older market date")
+    for group in [*groups, report["selected"]]:
+        for row in group:
+            if row.get("stale"):
+                continue
+            amount = market.get(row["code"], {}).get("mainMoney")
+            cap = row.get("float_cap")
+            row["flow3"] = amount / 1e8 if amount is not None else None
+            row["flow_ratio"] = 100 * row["flow3"] / cap if amount is not None and cap and cap > 0 else None
+    for row in report["selected"]:
+        if row.get("stale"):
+            continue
+        if row.get("date") != day or any(row.get(k) is None for k in
+                ("cap", "float_cap", "flow_ratio", "price", "week", "gain", "gain20", "percentile")):
+            raise ValueError("Missing selected stock data")
+    if previous:
+        stamp = previous.get("updated", "prior").replace(":", "").replace(" ", "_")
+        backup = CACHE / "history" / (stamp + ".json")
+        if not backup.exists():
+            save(backup, previous)
+    save(REPORT, report)
+    save_pool(report["selected"], day)
+
+
+def flow_lists(pool):
+    try:
+        return (*ths_flow.rankings(pool), "同花顺")
+    except (ValueError, TypeError, KeyError, IndexError, requests.RequestException):
+        flow_history.progress = "同花顺双榜未通过校验，正在读取东方财富…"
+
+    try:
+        day, daily, three, market, quotes = eastmoney_flow.rankings(pool)
+        if any(market.get(c, {}).get("mainMoney") is None for c in set(pool) | set(quotes)):
+            raise ValueError("Missing three-day flows")
+        return day, daily, three, market, quotes, "东方财富"
+    except (ValueError, TypeError, KeyError, requests.RequestException):
+        flow_history.progress = "东方财富数据不完整，正在读取牛牛股双榜…"
     day, daily = ranking(1)
     end, three_day = ranking(3)
     if day != end:
         raise ValueError("Ranking dates differ")
-    two = flow_history.two_day(day, daily)
+    return day, daily, three_day, flow_history.market(day, 3, three_day), {}, "牛牛股"
+
+
+def build():
+    import ts_funds, sys
+    return ts_funds.build(sys.modules[__name__])
+
+
+def build_legacy():
     existing_pool = load_pool()
-    ranked_codes = dict.fromkeys(s["stockNo"] for s in daily + two + three_day)
+    flow_history.progress = "正在读取同花顺 1 日和 3 日榜单…"
+    day, daily, three_day, market, quotes, flow_source = flow_lists(existing_pool)
+    flow_history.progress = flow_source + " · 正在复核双榜及历史入选股…"
+    previous = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
+    if str(day) < previous.get("day", ""):
+        raise ValueError("Stale rankings")
+    ranked_codes = dict.fromkeys(s["stockNo"] for s in daily + three_day)
     retained_codes = [c for c in existing_pool if c not in ranked_codes]
     codes = dict.fromkeys([*ranked_codes, *retained_codes])
     start = (pd.Timestamp(day) - pd.DateOffset(years=3)).date()
-    relay = bool((ROOT / ".sxdata-token").exists() and
-                 (ROOT / ".sxdata-token").read_text(encoding="utf-8-sig").strip())
-    folder = CACHE / str(day) / ("sxdata" if relay else "tencent")
-    industries = {}
-    if relay:
+    relay = sxfeed.available()
+    folder = CACHE / str(day) / ("eastmoney" if quotes else "sxdata" if relay else "tencent")
+    last_day = previous.get("day", "")
+    history_dirs = [CACHE / last_day / name for name in ("eastmoney", "tencent", "sxdata")]
+    if str(day) == last_day:
+        history_dirs = [folder] + history_dirs
+    today = datetime.now(CHINA_TIME).date()
+    industries = {c:q.get("f100") for c,q in quotes.items() if q.get("f100") != "-"}
+    for key in ("rows", "rows3", "selected"):
+        for old_row in previous.get(key, []):
+            if not industries.get(old_row["code"]):
+                industries[old_row["code"]] = old_row.get("industry")
+    if relay and not quotes and any(not industries.get(c) for c in codes):
         try:
             basic = sxfeed.api("stock_basic", list_status="L")
-            industries = dict(zip(basic.symbol, basic.industry.fillna("")))
+            industries.update(zip(basic.symbol, basic.industry.fillna("")))
         except (RuntimeError, AttributeError):
             pass
 
     industries.update(public_industries([code for code in codes if not industries.get(code)
                                          and not (folder / (code + ".json")).exists()]))
 
+    bars_by_code = {}
+
     def one(code):
         row = {}
         path = folder / (code + ".json")
         data = json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
+        if not data:
+            for directory in history_dirs:
+                cached = directory / path.name
+                if cached.exists():
+                    data = json.loads(cached.read_text(encoding="utf8"))
+                    break
         row["industry"] = industries.get(code) or data.get("industry") or company_industry(code)
         original = data.copy()
+        updated = eastmoney_flow.update_bar(data, quotes.get(code), day, start)
+        if updated:
+            data = updated
         try:
-            if (not data.get("adjusted") or data["adjusted"][-1][0] != str(day)
+            if ((not updated and day == today) or not data.get("adjusted") or data["adjusted"][-1][0] != str(day)
                     or data.get("history_start") != str(start)
                     or (not relay and data.get("source") == "牛牛股")):
                 try:
-                    data = download(code, day, start, relay)
+                    data = download(code, day, start, relay and not quotes)
+                    data = eastmoney_flow.update_bar(data, quotes.get(code), day, start) or data
                 except (RuntimeError, requests.RequestException, ValueError, KeyError, IndexError, TypeError):
-                    if not data.get("adjusted"):
+                    if day == today or not data.get("adjusted"):
                         raise
             if not data.get("volume"):
                 try:
@@ -620,6 +761,7 @@ def build():
                 save(path, data)
         except (RuntimeError, requests.RequestException, ValueError, KeyError, IndexError, TypeError):
             return row
+        bars_by_code[code] = data["adjusted"]
         row.update(signals(data["adjusted"], data["volume"], code))
         if row["date"] == str(day):
             check_turnover(row, data["adjusted"], code)
@@ -640,7 +782,7 @@ def build():
             rows.append(row)
         return rows
 
-    rows, rows2, rows3 = screen(daily), screen(two), screen(three_day)
+    rows, rows3 = screen(daily), screen(three_day)
     retained_rows = []
     for code in retained_codes:
         info = existing_pool[code]
@@ -649,66 +791,104 @@ def build():
         apply_selection(row, str(day))
         retained_rows.append(row)
 
-    all_rows = rows + rows2 + rows3 + retained_rows
-    caps = market_caps(str(day), dict.fromkeys(r["code"] for r in all_rows))
+    all_rows = rows + rows3 + retained_rows
+    caps = {}
+    if str(day) == last_day and day < today:
+        for group in ("rows", "rows3", "selected"):
+            for old_row in previous.get(group, []):
+                if old_row.get("cap") and old_row.get("float_cap") and old_row.get("date") == last_day:
+                    caps[old_row["code"]] = dict(cap=old_row["cap"], float_cap=old_row["float_cap"])
+    for code, q in quotes.items():
+        cap, floating = (eastmoney_flow.number(q.get(k)) for k in ("f20","f21"))
+        if cap and floating:
+            caps[code] = dict(cap=cap/1e8, float_cap=floating/1e8)
+    if missing := [c for c in codes if c not in caps]:
+        caps.update(market_caps(str(day), missing))
     for row in all_rows:
         info = caps.get(row["code"], {})
         row["cap"] = info.get("cap")
         row["float_cap"] = info.get("float_cap")
         apply_selection(row, str(day))
 
-    candidates = {r["code"]: r["name"] for r in all_rows if r["pick"]}
+    candidates = {r["code"]: r["name"] for r in all_rows if r["pick"] or r["code"] in existing_pool}
     risk_day = max(day, datetime.now(CHINA_TIME).date())
-    risk_map = stock_risks.screen_risks(candidates, risk_day)
+    flow_history.progress = "正在复核入选股及风险公告…"
+    prior_risks = {r["code"]: r["risks"] for key in ("rows","rows3","selected")
+                   for r in previous.get(key, []) if r.get("risks")}
+    risk_map = stock_risks.screen_risks(candidates, risk_day, fallback=prior_risks)
     for row in all_rows:
-        row["risks"] = risk_map.get(row["code"], [])
+        row["risks"] = risk_map.get(row["code"], prior_risks.get(row["code"], []))
         apply_selection(row, str(day))
 
-    selected = selected_rows(rows, rows2, rows3, retained_rows, pool=existing_pool, day=str(day))
-    save_pool(selected, str(day))
+    selected = selected_rows(rows, (), rows3, retained_rows, pool=existing_pool, day=str(day), bars_by_code=bars_by_code)
+    # Suspensions and missing responses are not technical exits.
+    old = {r["code"]: r for r in previous.get("selected", [])}
+    pending = {c for c in existing_pool if metrics[c].get("date") != str(day)
+               or not caps.get(c, {}).get("float_cap") or not caps.get(c, {}).get("cap")
+               or not metrics[c].get("price") or metrics[c].get("count", 0) < 61
+               or market.get(c, {}).get("mainMoney") is None}
+    if pending - old.keys():
+        raise ValueError("Incomplete holding review")
+    selected = [r for r in selected if r["code"] not in pending]
+    selected.extend(dict(old[c], stale=True, retained=True, watch_only=True, periods=[]) for c in sorted(pending))
     union = {r["code"]: r for r in all_rows}
     scanned = [r for r in union.values() if r.get("date") == str(day)]
-    report = dict(day=str(day), rows=rows, rows2=rows2, rows3=rows3, relay=relay,
+    report = dict(day=str(day), rows=rows, flow_source=flow_source, rows3=rows3, relay=relay,
                   selected=selected, scanned=len(scanned), universe=len(union),
                   retained_count=sum(1 for r in selected if r.get("retained")),
                   risk_excluded_count=len({r["code"] for r in union.values() if r.get("risk_excluded")}),
                   weekly_count=sum(r.get("weekly") is not None for r in scanned),
                   updated=datetime.now(CHINA_TIME).strftime("%Y-%m-%d %H:%M"))
-    save(REPORT, report)
+    publish_screen(report, market)
+    try:
+        import selection_backtest
+        selection_backtest.archive_selection("stocks", report)
+    except Exception:
+        pass
     return report
 
 
 def refresh():
     global last_attempt, error
+    last_attempt = time.time()
     try:
         build()
         error = ""
     except Exception:
-        error = "更新未完成，请检查榜单或行情连接。"
+        error = "Tushare 四榜未完整更新，已保留上次数据。"
     finally:
-        last_attempt = time.time()
+        flow_history.progress = ""
         lock.release()
 
 
 def refresh_due(report, now):
-    """True on a weekday if we passed 12:00 or 15:30 and the report predates that slot."""
-    if now.weekday() >= 5:
+    if now.weekday() >= 5 or now.strftime("%H:%M") < "09:30":
         return False
-    today = now.strftime("%Y-%m-%d")
-    hhmm = now.strftime("%H:%M")
-    if hhmm >= "15:30":
-        slot = f"{today} 15:30"
-    elif hhmm >= "12:00":
-        slot = f"{today} 12:00"
-    else:
-        return False
-    return (report.get("updated") or "") < slot
+    hour = min(15, now.hour - int(now.minute < 30))
+    if hour == 12:
+        hour = 11
+    slot = now.strftime("%Y-%m-%d") + f" {hour:02d}:30"
+    return max(report.get("updated") or "", report.get("restored_at") or "") < slot
 
 
 def snapshot(force=False):
     global profile_attempt
     report = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
-    codes = dict.fromkeys(r["code"] for key in ("rows", "rows2", "rows3", "selected") for r in report.get(key, []))
+    # Hydrate cached Tushare cyq_perf onto selected rows if report predates chip integration
+    if report.get("selected") and any(r.get("winner_rate") is None for r in report["selected"]):
+        try:
+            import ts_funds
+            cyq_map, cyq_day = ts_funds.load_cached_cyq_perf()
+            if cyq_map:
+                for r in report["selected"]:
+                    if r.get("winner_rate") is None and r.get("code") in cyq_map:
+                        ts_funds.apply_chip_metrics(r, cyq_map[r["code"]], cyq_day)
+        except Exception:
+            pass
+    report.pop("rows2", None)
+    for row in report.get("selected", []):
+        row["periods"] = [n for n in row.get("periods", []) if n in (1, 3)]
+    codes = dict.fromkeys(r["code"] for key in ("rows", "rows3", "buy1", "buy3", "selected") for r in report.get(key, []))
     profiles = load_profiles()
     report["profiles"] = {c: profiles[c] for c in codes if c in profiles}
     if not profile_lock.locked() and time.time() - profile_attempt > 60:
@@ -717,9 +897,12 @@ def snapshot(force=False):
             profile_attempt = time.time()
             Thread(target=update_profiles, args=(pending,), daemon=True).start()
     report["profiling"] = profile_lock.locked()
-    outdated = (not report or any(len(report.get(key, [])) != RANK_LIMIT for key in ("rows", "rows2", "rows3")))
-    due = refresh_due(report, datetime.now(CHINA_TIME))
-    if (force or ((outdated or due) and time.time() - last_attempt > 60)) and lock.acquire(False):
+    outdated = (not report or any(len(report.get(key, [])) != RANK_LIMIT for key in ("rows", "rows3")))
+    now = datetime.now(CHINA_TIME)
+    due = refresh_due(report, now)
+    attempted = datetime.fromtimestamp(last_attempt, CHINA_TIME).strftime("%Y-%m-%d %H:%M")
+    slot_due = due and refresh_due({"updated": attempted}, now)
+    if (force or slot_due or (outdated and time.time() - last_attempt >= 3600)) and lock.acquire(False):
         Thread(target=refresh, daemon=True).start()
     return dict(report, busy=lock.locked(), error=error, progress=flow_history.progress)
 

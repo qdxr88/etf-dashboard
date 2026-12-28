@@ -16,6 +16,18 @@
 #industry-plot .stock-ring,#industry-plot .stock-legend div{cursor:help}
 #industry-plot .stock-legend div:is(:hover,:focus-visible){color:var(--accent);background:#21343e}
 #industry-tip{position:fixed;z-index:30;pointer-events:none;width:min(380px,calc(100vw - 20px));padding:14px 16px;background:#152631;border:1px solid #46616e;border-radius:12px;box-shadow:0 12px 36px #0008;font-size:13px;line-height:1.65;white-space:pre-line}
+#chip-popover{position:fixed;z-index:42;width:min(360px,calc(100vw - 20px));padding:14px 16px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12.5px;line-height:1.6}
+#chip-popover .cp-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+#chip-popover .cp-head b{color:var(--accent);font-size:14px}
+#chip-popover .cp-close{background:transparent;border:0;color:var(--muted);font-size:15px;padding:0 4px;cursor:pointer}
+#chip-popover .cp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin-top:8px;font-variant-numeric:tabular-nums}
+#chip-popover .cp-grid span{color:var(--muted)}
+#chip-popover .cp-zone{margin-top:8px;padding:7px 10px;border-radius:7px;background:#192832;border:1px solid #2c4352}
+.chip-btn{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;padding:4px 9px;border-radius:7px;font-size:12px;line-height:1.35;background:#142530;border:1px solid #304b5b;color:var(--text);cursor:pointer;text-align:left;font-variant-numeric:tabular-nums}
+.chip-btn:hover{background:#1b3342;border-color:var(--accent)}
+.chip-btn.good{border-color:#2e6b62;color:var(--accent)}
+.chip-btn.risk{border-color:#7a3b3b;background:#26171a;color:var(--up)}
+.chip-btn small{font-size:11px;color:var(--muted);display:block}
 #industry-tip b{display:block;color:var(--accent);font-size:15px;margin-bottom:6px}
 #industry-tip small{margin-top:7px;border-top:1px solid #354954;padding-top:6px}
 #stocks-view .chart-note{padding:0 16px 10px;font-size:12px;color:var(--muted)}
@@ -28,9 +40,19 @@
 #stocks-view header{align-items:center}
 #stocks-view h1{font-size:clamp(28px,4vw,42px)}
 #stocks-view header p{margin-top:8px}
-#stocks-view .toolbar{gap:8px}
+#stocks-view .toolbar{gap:8px;flex-wrap:wrap}
+#stocks-view :is(td,th):nth-child(3){width:228px;min-width:210px;max-width:250px}
+#stocks-view td:nth-child(3){white-space:normal;overflow-wrap:anywhere;line-height:1.55;height:auto;font-size:13px;vertical-align:middle}
+#stocks-view thead{z-index:5}
+#stocks-view td:first-child{position:sticky;left:0;background:var(--panel);z-index:1}
+#stocks-view th:first-child{position:sticky;left:0;z-index:3;background:#192832}
+#stocks-view .fund-pass{color:var(--accent);font-weight:600}
+#stocks-view .fund-muted{color:var(--muted)}
+#stocks-view .fund-warning{color:#ffbf80}
+#stocks-view #flow-key{margin:8px 0 14px;color:var(--muted);font-size:13px}
+#stocks-view #flow-key summary{cursor:pointer}
 #stocks-view .table-wrap{max-height:65vh;overflow:auto}
-#stocks-view table{width:100%;min-width:0;font-size:clamp(13px,1.1vw,16px)}
+#stocks-view table{width:100%;min-width:2020px;font-size:14px}
 #stocks-view :is(td,th){padding:10px clamp(5px,.8vw,18px)}
 #stocks-view :is(td,th):first-child{min-width:clamp(98px,10vw,150px)}
 #stocks-view th button{white-space:normal;text-wrap:balance;text-align:left;min-width:4em}
@@ -56,23 +78,25 @@
 #stock-export:disabled{opacity:.5;cursor:default}
 @media(max-width:760px){#stock-update{margin-top:12px}#stocks-view .toolbar{padding:10px}#stock-search{flex:1 1 160px;min-width:0}}
 </style>
-<header><div><h1>钱+体态选妃</h1><p><a href="https://niuniugu.cn/flow" target="_blank" rel="noopener">牛牛股</a> · <span id="stock-period">1 日主力净流入前 500 名</span></p></div>
-<button type="button" id="stock-update">刷新个股</button></header>
+<header><div><h1>钱+体态选妃</h1><p><a href="https://tushare.pro/document/2?doc_id=170" target="_blank" rel="noopener">Tushare MCP</a> · <span id="stock-period">1 日主买前 500</span></p></div>
+<button type="button" id="stock-update" title="同时更新 1 日榜、3 日榜和所有历史入选股">刷新四榜与入选</button></header>
 <p id="stock-meta" role="status"></p>
+<details id="flow-key"><summary>查看四榜口径与入选规则 · 资金同向、温和放量、分时重心上移</summary>
+<p>主买为小、中、大、特大四档买入金额合计。主力净额为大单和特大单买卖差额，主买净额采用 Tushare 的主动买卖净额。金额单位为亿元，3 日累计按最近三个交易日的可用数据计算。资金背离仅作风险提示，无法单凭这些指标判断交易者身份或意图。</p>
+<p>1 日、3 日主力净额与主买净额均须为正，两周期股价均须上涨。任一周期主买前 500 但主力净流出，或主力净流入而同期股价未涨，均暂不新选。近 3 日日均量、日均成交额均须为此前 5 日的 1.05 至 1.80 倍，至少两天高于此前 5 日均量，且近 3 日每天成交量均低于各自前 5 日均量的 2 倍。</p>
+<p>分时数据优先取 Tushare MCP，缺失时使用腾讯行情。分时重心为下午成交均价相对上午的涨幅，缺数据不予确认。四榜按 Tushare 最近完整交易日更新，盘中每小时检查。入选还需命中技术形态并通过排雷，历史留池单独复核。</p></details>
 <div id="bottom-alert" class="condition-alert" role="status" hidden>
 <button type="button" id="show-bottom-alerts"></button>
 <p></p>
 </div>
-<div id="support-alert" class="condition-alert" role="status" hidden>
-<button type="button" id="show-support-alerts"></button>
-<p></p>
-</div>
 <div class="sheet">
 <div class="toolbar">
-<button data-days="1" aria-pressed="true">1 日前 500</button>
-<button data-days="2" aria-pressed="false">2 日前 500</button>
-<button data-days="3" aria-pressed="false">3 日前 500</button>
+<button data-days="buy1" aria-pressed="true">1 日主买前 500</button>
+<button data-days="rows" aria-pressed="false">1 日主力净流入前 500</button>
+<button data-days="buy3" aria-pressed="false">3 日主买前 500</button>
+<button data-days="rows3" aria-pressed="false">3 日主力净流入前 500</button>
 <button data-days="selected" aria-pressed="false">入选</button>
+<select id="flow-filter" aria-label="量价资金筛选"><option value="">全部资金状态</option><option value="fresh">本次通过</option><option value="pass">量价齐升 · 未透支</option><option value="chipclear">远离套牢盘</option><option value="over">涨幅已透支</option><option value="div">主买高、主力流出</option><option value="weak">主力流入、价格未涨</option><option value="peak">单日突放量</option><option value="watch">仅留池观察</option></select>
 <select id="pattern-filter" aria-label="按命中条件筛选"><option value="">全部条件</option></select>
 <input id="stock-search" type="search" aria-label="搜索股票" placeholder="名称、代码、行业或条件">
 <span class="muted" id="stock-total" aria-live="polite"></span>
@@ -86,14 +110,14 @@
 <figure><figcaption>总市值分布<span>亿元 · 按股票只数</span></figcaption><div class="stock-plot" id="cap-plot"></div></figure>
 </div>
 <div id="industry-tip" role="tooltip" hidden></div>
-<p class="chart-note">总市值取自腾讯行情，区间含下限、不含上限。市值分布仅反映公司规模，无法单独判断机构或游资参与情况。</p>
+<div id="chip-popover" role="dialog" aria-label="筹码分布与上方套牢区" hidden></div>
+<p class="chart-note">总市值优先取自 Tushare MCP，区间含下限、不含上限。市值分布仅反映公司规模，无法单独判断机构或游资参与情况。</p>
 <div class="table-wrap" tabindex="0" aria-label="个股条件匹配结果">
 <table aria-label="个股筛选结果"><thead><tr></tr></thead><tbody></tbody></table>
 <p id="stock-empty" class="muted" hidden style="padding:26px;text-align:center"></p>
 </div></div>
 <details><summary>条件筛选规则与数据说明</summary>
-<p><b>历史支撑位</b>　最新收盘价处于近 3 年历史收盘价的最低 10%，且在历史低点上下 3% 内。低点须距今至少 10 个交易日，为前后各 5 日内的最低价，之后曾在今日之前收涨至该低点上方至少 5%。按复权价计算，至少需要 120 根历史日线。此条件可单独入选，仍受排除规则限制。历史低点不保证股价止跌。</p>
-<p>每次刷新对 1 日、2 日、3 日前 500 名取并集按代码去重，并与历史「入选」池合并复核。最新日线命中至少一项条件且未触发排除规则的股票进入或保留在「入选」池；已在池中的股票只要仍满足命中条件且未触发排除规则，即使后续不在 1/2/3 日前 500 名中也会继续保留（标记为「留池」），不再满足条件则移出池子。入选表的金额只展示当日进入对应前 500 名的榜单，未上榜显示 —。</p>
+<p>每次刷新对主买与主力净流入四榜取并集按代码去重，并与历史观察池合并复核。最新日线命中形态（含「N字前两笔」：近 2–10 日大阳/涨停放量启动 + 缩量回调 1%–15% 不破实体半位/开盘价/20日线；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 时标记「N字止跌确认」）且量价资金共振、未触发排雷的标的入池。<b>留池复核</b>　落榜或暂时没有新信号均可留池，不按天数到期。每次复核原有排雷条件及最新日线。较入选价下跌至少 8%，或连续两个交易日价格低于各自 20 日均线超过 3%，则移出。行情缺失时保留旧记录，标记待复核。</p>
 <p><b>排除规则</b>　以下任意一条成立即排除。前两条规则的 5 日均值不含当日。数据不足时跳过对应规则，原榜单保留命中条件和排除原因。</p>
 <p>① 近 10 个交易日累计涨幅 ≥ 20%，且当日成交量 ≥ 前 5 日均量的 3 倍。</p>
 <p>② 截至前一交易日，近 5 个交易日累计涨幅 ≥ 10%，且当日换手率 ≥ 前 5 日平均换手率的 2 倍。换手率取自牛牛股日线。</p>
@@ -109,10 +133,12 @@
 <p>⑫ 流通市值低于 50 亿元、总市值低于 50 亿元或达到 3000 亿元及以上即排除。按腾讯行情流通市值与总市值计算，市值数据缺失时跳过对应项。</p>
 <p><b>横盘挖坑首阳</b>　先看连续 60 日，收盘价最高比最低高不超过 20%，首尾各 10 日均价变化不超过 8%。随后 15 日内挖坑，前收盘低于平台下沿至少 5%，当日开盘距这 16 日最低价不超过 5%。跌破下沿 5% 后，首根实体涨幅至少 3% 且收涨的阳线，成交量比前 5 日均量增加至少 30%，才在个股页顶部提醒。只提醒当日入选股，首根未放量也不在后续阳线补报。</p>
 <p>以下是对示意图的量化近似。放量默认取成交量达到此前 5 日均量的 1.5 倍，倍量取 2 倍。大阳或大阴按实体相对开盘价至少 3% 计算。只比较量价，不判断基本面、消息面或资金意图。</p>
-<p><b>趋势</b>　均线多头排列要求 5、10、20、60 日均线依次降低且同时上行发散。首次回踩按多头排列后低点进入 10 或 20 日线附近并收复判断。金叉起步看 5 日线上穿 10 日线且收涨，金叉共振另需近 5 日内 MACD 金叉和当日突破 20 日平台。周线突破按最近两个已收完的周五周线收盘从下方上穿 60 周均线，少于 61 周跳过此项。</p>
+<p><b>趋势</b>　首次回踩要求 5、10、20、60 日均线依次降低且同时上行发散，低点进入 10 或 20 日线附近并收复判断。金叉起步看 5 日线上穿 10 日线且收涨，金叉共振另需近 5 日内 MACD 金叉和当日突破 20 日平台。周线突破按最近两个已收完的周五周线收盘从下方上穿 60 周均线，少于 61 周跳过此项。</p>
 <p><b>反转</b>　W 底、三重底要求相邻低点相差不超过 3%，头肩底要求头部低于两肩至少 3%，均需放量突破颈线。圆弧底比较 40 日分段均价，V 形反转要求急跌至少 8% 后在 4 日内连续回升至少 6%。</p>
 <p><b>整理突破</b>　检查杯柄、牛旗、箱体、三角形、上升楔形、VCP 波动收敛和倍量突破平台。杯深 10%–33%，柄部回撤 5%–10%。箱体和三角形按 10、15、20、30 日区间分段比较高低点。</p>
 <p><b>量价与均线</b>　检查地量见地价后放量、5–10 根温和放量小阳线、量价齐升、缩量回踩、放量后缩量不破低、老鸭头、一阳穿三线、N 字起步、N 字涨停、涨停回马枪和涨停板突破。放量后缩量不破低要求 2–3 日前出现放量上涨阳线（涨幅 ≥ 3% 且成交量 ≥ 前 5 日均量的 1.8 倍），随后成交量逐日递减至放量日的 70% 以下，且期间未创近 10 日新低、回踩不破放量日低点下方 2.5%。涨停按板块常规幅度及收盘封板近似识别，特殊交易日可能有偏差。</p>
+<p><b>量价齐升与涨幅未透支</b>　遴选时强制核验短线涨幅未透支：若 <b>3 日涨幅 ≥ 15%</b>、<b>一周涨幅 ≥ 20%</b>、<b>两周涨幅 ≥ 28%</b>、<b>收盘偏离 MA20 ≥ 18%</b>，或<b>单日急拉 ≥ 9.5% 且一周涨 ≥ 12%</b>，均判定为涨幅透支不予入选。同时新增正向形态<b>「量价齐升(未透支)」</b>（近 3 日稳步收涨 1.5%–15% 且站上 MA5/10/20、近 3 日均量较前 5 日温和放大 1.1–2.2 倍、上涨日均量大于下跌日均量、周涨 &lt; 15% / 两周涨 &lt; 22% / 月涨 &lt; 25% / 乖离 MA20 ≤ 12%），命中标的在入选列表中优先靠前展示。</p>
+<p><b>远离套牢盘与减持/解禁排除（Tushare）</b>　基于 Tushare <code>cyq_perf</code> 计算上方套牢盘比例（100% - 获利盘）与距上方筹码压力位（平均成本/50%/85%/95%筹码峰）的距离：若上方套牢盘 ≥ 15% 且距压力位上涨空间 &lt; 12%，或重度套牢盘 ≥ 50% 且上涨空间 &lt; 18%，均视为靠近套牢盘直接排除；反之套牢盘 &lt; 15%（上方无压或距上沿 ≥ 8%）或距套牢区空间 ≥ 15% 标记为<b>「远离套牢盘」</b>并优先靠前排序。同时结合 Tushare <code>stk_holdertrade</code>（近 30 天减持公告）与 <code>share_float</code>（解禁日前后 30 天）及公告风控，自动剔除减持、解禁、ST、立案与行政处罚标的。</p>
 <p><b>短线组合</b>　检查旭日东升、多方炮、红三兵、启明星、阳包阴、阳线确认的低位孕线及低位缩量孕线。低位缩量孕线要求近三年分位不超过 50% 且收盘不高于近 20 日最低收盘价的 1.15 倍，前一日收实体跌幅至少 2% 的阴线，当日收更小实体阴线（不超过前日实体的 65%）且不破前日最低价、高点与实体均在前日范围内，同时成交量较前日萎缩且不超过前 5 日均量的 85%。底背离、两周内单日涨超 5% 仅供对照，不影响入选。一周和两周按 5 和 10 个交易日计算。数据不足跳过对应条件，缺少当日日线不入选。技术形态不保证后续涨幅。</p>
 </details>
 <script>
@@ -126,7 +152,7 @@
   exportButton.onclick=()=>{
     if (!exportCodes.length) return;
     const format=exportFormat.value;
-    const period=days==='selected'?'入选':days+'日榜';
+    const period=tabNames[days];
     const condition=patternFilter.value?'_'+patternFilter.value:'';
     const file=new Blob([exportCodes.join('\r\n')+'\r\n'],{
       type:format==='csv'?'text/csv;charset=utf-8':'text/plain;charset=utf-8'
@@ -141,19 +167,30 @@
   };
   const periods = [...panel.querySelectorAll('[data-days]')];
   const money = n => n.toFixed(2), pct = n => money(n)+'%', yes = b => b?'是':'否';
+  const tabNames={buy1:'1 日主买',rows:'1 日主力净流入',buy3:'3 日主买',rows3:'3 日主力净流入',selected:'入选'};
+  const flowFilter=find('#flow-filter');
+  const multiple=v=>v.toFixed(2)+'×';
   const columns = [
-    ['name','股票'],['patterns','命中条件',v=>v.join(' · ')||'—'],['industry','行业'],
+    ['name','股票'],['patterns','命中条件',v=>v.join(' · ')||'—'],['flow_state','资金与量价'],
+    ['winner_rate','筹码压力区',v=>'获利 '+v.toFixed(1)+'%'],
+    ['buy1','1 日主买 / 亿',money],['main1','1 日主力净额 / 亿',money],['active1','1 日主买净额 / 亿',money],
+    ['buy_ratio1','1 日主买占流通市值',pct],['flow_ratio1','1 日主力净额占流通市值',pct],
+    ['buy3','3 日主买 / 亿',money],['main3','3 日主力净额 / 亿',money],['active3','3 日主买净额 / 亿',money],
+    ['flow_ratio','3 日主力净额占流通市值',pct],['ret1','1 日涨幅',pct],['ret3','3 日涨幅',pct],
+    ['vol_step','均量比',multiple],['amt_step','均额比',multiple],['peak_vol','单日峰值量比',multiple],['shift','分时重心',pct],['industry','行业'],
     ['cap','总市值 / 亿',money],['float_cap','流通市值 / 亿',money],
-    ['flow','净流入 / 亿',money],['flow1','1 日净流入 / 亿',money],['flow2','2 日净流入 / 亿',money],['flow3','3 日净流入 / 亿',money],
     ['week','一周涨幅',pct],['gain','两周涨幅',pct],['gain20','近一月涨幅',pct],
-    ['percentile','三年分位',pct],
+    ['percentile','历史分位',pct],
     ['bottom','底背离',yes],
     ['hot','近两周单日涨超 5%',yes]
   ];
-  let data = {}, days = '1', rows = [], sort = 'flow', direction = -1, timer, loading = false;
+  let data = {}, days = 'buy1', rows = [], sort = 'rank', direction = 1, timer, loading = false;
   const headers = columns.map(([key,label]) => {
     const th = document.createElement('th'), button = document.createElement('button');
     button.textContent = label;
+    if (key==='flow_ratio') button.title='近三个交易日主力净额 ÷ 流通市值 × 100%';
+    if (key==='flow_ratio1') button.title='当日主力净额 ÷ 流通市值 × 100%';
+    if (key==='buy_ratio1') button.title='当日全市场主动买入总额 ÷ 流通市值 × 100%';
     button.onclick = () => {
       direction = sort===key ? -direction : ['name','industry','percentile'].includes(key)?1:-1;
       sort = key;
@@ -166,11 +203,139 @@
   const colors=['#73dfc9','#73aaff','#b49af7','#ffbc77','#ef899d','#c2da78','#718699'];
   const bands=['50 以下','50–100','100–300','300–500','500–1000','1000 及以上'];
   const tip=find('#industry-tip');
+  const chipPop=find('#chip-popover');
   const hideTip=()=>{tip.hidden=true};
+  const hideChip=()=>{chipPop.hidden=true};
   window.addEventListener('scroll',hideTip,true);
-  window.addEventListener('resize',hideTip);
-  window.addEventListener('hashchange',hideTip);
-  window.addEventListener('keydown',e=>{if(e.key==='Escape') hideTip()});
+  window.addEventListener('resize',()=>{hideTip();hideChip();});
+  window.addEventListener('hashchange',()=>{hideTip();hideChip();});
+  window.addEventListener('keydown',e=>{if(e.key==='Escape'){hideTip();hideChip();}});
+  document.addEventListener('click',e=>{if(!chipPop.hidden && !chipPop.contains(e.target) && !e.target.closest('.chip-btn')) hideChip();});
+
+  function showChipPopover(r, btn) {
+    const rect = btn.getBoundingClientRect();
+    const hasChip = r.winner_rate != null;
+    if (!hasChip) {
+      chipPop.innerHTML = `<div class="cp-head"><b>${r.name} · ${r.code}</b><button type="button" class="cp-close">✕</button></div><div class="muted">暂无该股的 Tushare 筹码分布记录（可能为次新股或尚未刷新）。</div>`;
+    } else {
+      const p = r.price || 0;
+      const c5 = r.chip_c5, c15 = r.chip_c15, c50 = r.chip_c50, c85 = r.chip_cost85, c95 = r.chip_c95, avg = r.chip_cost;
+      const ptsRaw = [[c5, 5], [c15, 15], [c50, 50], [c85, 85], [c95, 95]].filter(([v]) => v != null && v > 0);
+      const minCore = Math.min(...ptsRaw.map(x => x[0]), p || Infinity);
+      const maxCore = Math.max(...ptsRaw.map(x => x[0]), p || 0);
+      const coreSpan = Math.max(maxCore - minCore, (p || 1) * 0.04);
+      const yMin = Math.max(0.01, minCore - coreSpan * 0.14);
+      const yMax = maxCore + coreSpan * 0.14;
+      const ySpan = Math.max(yMax - yMin, 0.01);
+
+      // Build monotone CDF knots (including current price -> winner_rate when consistent)
+      const knots = [[yMin, 0], ...ptsRaw, [yMax, 100]];
+      if (p > yMin && p < yMax) knots.push([p, r.winner_rate]);
+      knots.sort((a, b) => a[0] - b[0]);
+      const mono = [];
+      for (const [x, y] of knots) {
+        if (mono.length && Math.abs(x - mono[mono.length - 1][0]) < 1e-6) {
+          mono[mono.length - 1][1] = Math.max(mono[mono.length - 1][1], y);
+        } else {
+          const prevY = mono.length ? mono[mono.length - 1][1] : 0;
+          mono.push([x, Math.max(prevY, y)]);
+        }
+      }
+      const cdf = x => {
+        if (x <= mono[0][0]) return 0;
+        if (x >= mono[mono.length - 1][0]) return 100;
+        for (let i = 1; i < mono.length; i++) {
+          if (x <= mono[i][0]) {
+            const [x0, y0] = mono[i - 1], [x1, y1] = mono[i];
+            return y0 + (y1 - y0) * ((x - x0) / Math.max(x1 - x0, 1e-6));
+          }
+        }
+        return 100;
+      };
+
+      // Vertical price-axis chip mountain (high price at top, low price at bottom)
+      const W = 328, H = 196, padT = 14, padB = 14, axisX = 54, barMaxW = 186;
+      const plotH = H - padT - padB;
+      const toY = v => padT + (1 - (v - yMin) / ySpan) * plotH;
+      const bins = 28;
+      const step = ySpan / bins;
+      const rawMass = [];
+      for (let i = 0; i < bins; i++) {
+        const bLo = yMin + i * step, bHi = bLo + step;
+        rawMass.push({mid: (bLo + bHi) / 2, mass: Math.max(0, cdf(bHi) - cdf(bLo))});
+      }
+      const smooth = rawMass.map((b, i) => {
+        const prev = rawMass[Math.max(0, i - 1)].mass;
+        const next = rawMass[Math.min(bins - 1, i + 1)].mass;
+        return {mid: b.mid, mass: prev * 0.22 + b.mass * 0.56 + next * 0.22};
+      });
+      const maxMass = Math.max(1e-6, ...smooth.map(b => b.mass));
+
+      let barsSvg = '';
+      const barH = Math.max(3, plotH / bins - 1.4);
+      for (const b of smooth) {
+        const bw = Math.max(2, (b.mass / maxMass) * barMaxW);
+        const y = toY(b.mid) - barH / 2;
+        const isTrapped = b.mid > p;
+        const fill = isTrapped ? '#ff9694' : '#5bd6bf';
+        const op = isTrapped ? '0.82' : '0.78';
+        barsSvg += `<rect x="${axisX}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${barH.toFixed(1)}" rx="2" fill="${fill}" fill-opacity="${op}"/>`;
+      }
+
+      // Left Y-axis ticks (5 evenly spaced prices, top = high, bottom = low)
+      let ticksSvg = `<line x1="${axisX}" y1="${padT}" x2="${axisX}" y2="${H - padB}" stroke="#2f4552" stroke-width="1"/>`;
+      for (let t = 0; t <= 4; t++) {
+        const val = yMax - (ySpan * t / 4);
+        const ty = toY(val);
+        ticksSvg += `<line x1="${axisX - 3}" y1="${ty.toFixed(1)}" x2="${W - 8}" y2="${ty.toFixed(1)}" stroke="#1e313d" stroke-width="0.7" stroke-dasharray="2,3"/>`;
+        ticksSvg += `<text x="${axisX - 6}" y="${(ty + 3.5).toFixed(1)}" text-anchor="end" fill="#8fa5b3" font-size="10">${money(val)}</text>`;
+      }
+
+      // Average cost dashed line & current price yellow horizontal line
+      let linesSvg = '';
+      const py = toY(p);
+      if (avg && avg >= yMin && avg <= yMax) {
+        const ay = toY(avg);
+        const labelOffset = Math.abs(ay - py) < 13 ? (ay < py ? -8 : 11) : 3.5;
+        linesSvg += `<line x1="${axisX}" y1="${ay.toFixed(1)}" x2="${W - 6}" y2="${ay.toFixed(1)}" stroke="#c2dce8" stroke-width="1" stroke-dasharray="4,3"/>`;
+        linesSvg += `<text x="${W - 6}" y="${(ay + labelOffset).toFixed(1)}" text-anchor="end" fill="#c2dce8" font-size="10">均成本 ${money(avg)}</text>`;
+      }
+      linesSvg += `<line x1="${axisX}" y1="${py.toFixed(1)}" x2="${W - 6}" y2="${py.toFixed(1)}" stroke="#ffd166" stroke-width="1.6"/>`;
+      linesSvg += `<rect x="${W - 76}" y="${(py - 8).toFixed(1)}" width="70" height="16" rx="4" fill="#2a2414" stroke="#ffd166" stroke-width="1"/>`;
+      linesSvg += `<text x="${W - 41}" y="${(py + 3.5).toFixed(1)}" text-anchor="middle" fill="#ffd166" font-size="10" font-weight="600">现价 ${money(p)}</text>`;
+
+      const svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin:4px 0 6px;background:#0d1820;border:1px solid #223542;border-radius:8px">${ticksSvg}${barsSvg}${linesSvg}</svg>`;
+
+      const trapped = r.chip_trapped ?? (100 - r.winner_rate);
+      const zl = r.chip_zone_low, zh = r.chip_zone_high;
+      let zoneHtml = '<div class="cp-zone"><b style="color:var(--accent)">上方无明显套牢区</b>（获利盘 ' + r.winner_rate.toFixed(1) + '%，上方筹码轻）</div>';
+      if (zl && zh) {
+        const lp = p > 0 ? ((zl / p - 1) * 100).toFixed(1) : '0.0';
+        const hp = p > 0 ? ((zh / p - 1) * 100).toFixed(1) : '0.0';
+        const rangeTxt = zl === zh ? `${money(zl)} 元（+${lp}%）` : `${money(zl)} ~ ${money(zh)} 元（+${lp}% ~ +${hp}%）`;
+        zoneHtml = `<div class="cp-zone"><b style="color:var(--up)">上方套牢压力区：${rangeTxt}</b><br><span class="muted">红柱=套牢盘 ${trapped.toFixed(1)}% · 青柱=获利盘 ${r.winner_rate.toFixed(1)}% · 距压力 +${r.chip_headroom!=null ? r.chip_headroom.toFixed(1) : '0.0'}%</span></div>`;
+      }
+      chipPop.innerHTML = `
+        <div class="cp-head"><b>${r.name} · ${r.code} 筹码分布</b><span class="muted">${r.chip_date || ''}</span><button type="button" class="cp-close">✕</button></div>
+        ${svg}
+        ${zoneHtml}
+        <div class="cp-grid">
+          <div><span>获利盘：</span><b>${r.winner_rate.toFixed(1)}%</b></div>
+          <div><span>平均成本：</span><b>${avg!=null ? money(avg)+' 元' : '—'}</b></div>
+          <div><span>70%集中区：</span>${c15!=null && c85!=null ? money(c15)+' ~ '+money(c85) : '—'}</div>
+          <div><span>90%区间：</span>${c5!=null && c95!=null ? money(c5)+' ~ '+money(c95) : '—'}</div>
+        </div>`;
+    }
+    chipPop.querySelector('.cp-close').onclick = hideChip;
+    chipPop.hidden = false;
+    const pw = chipPop.offsetWidth, ph = chipPop.offsetHeight;
+    let left = rect.left;
+    let top = rect.bottom + 6;
+    if (left + pw > window.innerWidth - 12) left = Math.max(12, window.innerWidth - pw - 12);
+    if (top + ph > window.innerHeight - 12) top = Math.max(12, rect.top - ph - 6);
+    chipPop.style.left = left + 'px';
+    chipPop.style.top = top + 'px';
+  }
   function industryText(label, members) {
     const segments=new Map(), themes=new Map(), examples=[];
     let covered=0;
@@ -283,18 +448,35 @@
     drawPie('#cap-plot',caps,list.length);
   }
   function render() {
-    const visible = key => days==='selected'?key!=='flow':!['flow1','flow2','flow3'].includes(key);
+    for (const r of rows) {
+      if (r.float_cap > 0) {
+        if (r.flow_ratio1 == null && r.main1 != null) r.flow_ratio1 = 100 * r.main1 / r.float_cap;
+        if (r.buy_ratio1 == null && r.buy1 != null) r.buy_ratio1 = 100 * r.buy1 / r.float_cap;
+      }
+    }
+    const visible = key => {
+      if (days==='selected') return key!=='buy_ratio1';
+      if (key==='winner_rate') return false;
+      if (days==='buy1') return !['buy3','main3','active3','ret3','flow_ratio'].includes(key);
+      if (days==='rows') return !['buy3','main3','active3','ret3','flow_ratio','buy_ratio1'].includes(key);
+      return !['buy1','main1','active1','ret1','buy_ratio1','flow_ratio1'].includes(key);
+    };
     headers.forEach((th,i) => {
       th.hidden=!visible(columns[i][0]);
       if (columns[i][0]===sort) th.setAttribute('aria-sort',direction===1?'ascending':'descending');
       else th.removeAttribute('aria-sort');
     });
     const q = search.value.trim().toLowerCase();
-    const filtered = rows.filter(r => (!patternFilter.value||r.patterns.includes(patternFilter.value)) &&
-      [r.name,r.code,r.industry,...r.patterns].join(' ').toLowerCase().includes(q));
+    const rowPats = r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || []);
+    const matchFlow=r=>!flowFilter.value || ({fresh:r.pick&&!r.watch_only,pass:r.confirmed,chipclear:!!r.chip_clear,over:r.overextended,div:r.flow_state?.includes('主买高'),weak:r.flow_state?.includes('价格未涨'),peak:r.peak_vol>=2,watch:r.watch_only})[flowFilter.value];
+    const filtered = rows.filter(r => matchFlow(r) && (!patternFilter.value||rowPats(r).includes(patternFilter.value)) &&
+      [r.name,r.code,r.industry,...rowPats(r)].join(' ').toLowerCase().includes(q));
     drawCharts(filtered);
     filtered.sort((a,b) => {
-      if (sort==='patterns') return direction*(a.patterns.length-b.patterns.length)||a.rank-b.rank;
+      if (sort==='patterns') {
+        if (days==='selected' && !!a.watch_only!==!!b.watch_only) return a.watch_only?1:-1;
+        return direction*(a.patterns.length-b.patterns.length)||a.rank-b.rank;
+      }
       const x=a[sort], y=b[sort];
       if (x==null || y==null) return (x==null)-(y==null);
       return direction*(typeof x==='string'?x.localeCompare(y,'zh-CN'):x-y)||a.rank-b.rank;
@@ -307,29 +489,62 @@
     empty.textContent=rows.length?'没有符合当前搜索或筛选条件的股票':'本次没有匹配的股票';
     find('tbody').replaceChildren(...filtered.map(r => {
       const tr = document.createElement('tr');
-      if (r.pick && (days==='1'||days==='2'||days==='3')) tr.className='selected';
+      if (r.pick && days!=='selected') tr.className='selected';
       for (const [key,,format] of columns) {
         if (!visible(key)) continue;
         const td = tr.insertCell(), value=r[key];
         td.textContent = value==null?'—':format?format(value):value;
+        if (key==='flow_state') {
+          td.className=r.confirmed?'fund-pass':(r.overextended||r.flow_state?.includes('未涨')||r.flow_state?.includes('流出')||r.flow_state?.includes('透支'))?'fund-warning':'fund-muted';
+          if (r.stale) td.textContent='待复核 · '+r.date;
+          if (r.sessions<3) td.append(' · 仅有 '+r.sessions+' 日');
+        }
         if (key==='name') {
           const code = document.createElement('small');
           let suffix = '';
-          if (r.periods) suffix = r.periods.length ? ' · '+r.periods.join(' / ')+' 日' : ' · 留池';
-          if (days==='selected' && r.entry_day && (r.retained || r.entry_day!==data.day))
-            suffix += '（'+r.entry_day.slice(5)+' 入选）';
+          if (r.watch_only) {
+            const g = r.watch_gain!=null ? ' · 较入选 '+(r.watch_gain>0?'+':'')+r.watch_gain.toFixed(1)+'%' : '';
+            suffix = ' · 留池观察 '+(r.watch_days??0)+'日'+(r.entry_day?'（'+r.entry_day.slice(5)+' 入选'+g+'）':'');
+          } else {
+            if (r.periods) suffix = r.periods.length ? ' · '+r.periods.join(' / ')+' 日' : ' · 留池';
+            if (days==='selected' && r.entry_day && (r.retained || r.entry_day!==data.day))
+              suffix += '（'+r.entry_day.slice(5)+' 入选）';
+          }
+          if (days!=='selected') suffix=' · 第 '+r.rank+' 名'; else if(!r.watch_only) suffix=' · 本次通过'+(r.entry_day?' · '+r.entry_day.slice(5)+' 入池':'');
           code.textContent = r.code + suffix;
           td.append(code);
         }
+        if (key==='winner_rate') {
+          td.textContent = '';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'chip-btn' + (r.chip_excluded || r.chip_risk ? ' risk' : (r.chip_clear ? ' good' : ''));
+          if (value != null) {
+            const trapped = r.chip_trapped ?? (100 - value);
+            const zl = r.chip_zone_low, zh = r.chip_zone_high;
+            const mainTxt = (zl && zh)
+              ? (zl === zh ? '压力 ' + money(zl) : '压力 ' + money(zl) + '–' + money(zh))
+              : '远离套牢 · 通畅';
+            const tag = r.chip_clear ? '远离套牢' : (r.chip_excluded || r.chip_risk ? '靠近套牢' : '套牢 ' + trapped.toFixed(0) + '%');
+            const subTxt = (zl && zh)
+              ? tag + ' · 空间 +' + (r.chip_headroom != null ? r.chip_headroom.toFixed(1) : '0.0') + '%'
+              : '获利 ' + value.toFixed(1) + '% · 均成本 ' + (r.chip_cost != null ? money(r.chip_cost) : '—');
+            btn.innerHTML = `<span>${mainTxt}</span><small>${subTxt}</small>`;
+          } else {
+            btn.innerHTML = '<span>查看筹码</span><small>待同步</small>';
+          }
+          btn.onclick = ev => { ev.stopPropagation(); showChipPopover(r, btn); };
+          td.append(btn);
+        }
         if ((key==='hot' && value) || (key==='percentile' && value>=80) || (key==='cap' && value!=null && (value<50 || value>=3000)) || (key==='float_cap' && value!=null && value<50)) td.className='risk';
         if (key==='patterns') {
-          td.className='matches'+(value.length && !r.excluded?' good':'');
-          if (r.support && r.date===data.day) {
-            const s=r.support;
-            td.title='历史低点 '+s.day+' · '+money(s.price)+' 元 · 当前偏离 '+pct(s.distance)+
-              ' · 近三年可用 '+s.sessions+' 个交易日，收盘价分位 '+pct(s.percentile);
+          if (r.watch_only && (!value || !value.length)) {
+            td.textContent = '观察中 · 原：'+((r.entry_patterns||[]).join(' · ')||'—');
+            td.className = 'matches muted';
+          } else {
+            td.className='matches'+(value.length && !r.excluded?' good':'');
           }
-          if (r.date!==data.day) td.textContent='日线未更新';
+          if (r.stale) td.textContent='待复核 · 沿用 '+r.date+' 数据'; else if (r.date!==data.day) td.textContent='日线未更新';
           {
             const notes=[];
             if (r.float_cap_excluded) notes.push('已排除 · 流通市值 '+money(r.float_cap)+' 亿元，低于 50 亿元下限');
@@ -341,6 +556,10 @@
               notes.push('已排除 · ST / *ST 风险警示标的');
             }
             if (r.percentile_excluded) notes.push('已排除 · 三年分位 '+pct(r.percentile)+'，达到 80% 上限');
+            if (r.chip_excluded && r.chip_risk) {
+              const c=r.chip_risk;
+              notes.push('已排除 · 筹码套牢 '+pct(c.trapped)+'，距上方'+c.res_label+' '+money(c.resistance)+' 元仅 +'+pct(c.headroom)+' 空间（需 ≥ '+c.limit+'%）');
+            }
             if (r.extended_excluded) {
               const high=money(r.high60);
               notes.push('已排除 · 60 日涨 '+pct(r.gain60)+' · 接近近期最高价 '+high+' 元'+(high.endsWith('.33')?'（尾数 .33）':''));
@@ -380,6 +599,7 @@
     }));
     find('.table-wrap').scrollTop=0;
   }
+  flowFilter.onchange=render;
   patternFilter.onchange=render;
   search.oninput=render;
   const alertBox=find('#bottom-alert'), alertButton=find('#show-bottom-alerts');
@@ -389,17 +609,7 @@
     render();
   }
   alertButton.onclick=()=>filterSelected('横盘挖坑首阳');
-  const supportBox=find('#support-alert'), supportButton=find('#show-support-alerts');
-  supportButton.onclick=()=>filterSelected('历史支撑位');
   function showConditionAlerts() {
-    const supports=(data.selected||[]).filter(r=>r.support_alert && r.date===data.day);
-    supportBox.hidden=!supports.length;
-    if (supports.length) {
-      supportButton.textContent=data.day+' · 历史支撑位 '+supports.length+' 只 · 查看入选明细 →';
-      supportBox.querySelector('p').textContent=supports.slice(0,3).map(r=>
-        r.name+' · 现价 '+money(r.price)+' 元，前低 '+money(r.support.price)+' 元'
-      ).join('　·　')+(supports.length>3?' 等':'');
-    }
     const hits=(data.selected||[]).filter(r=>r.bottom_alert && r.date===data.day);
     alertBox.hidden=!hits.length;
     if (!hits.length) return;
@@ -408,33 +618,35 @@
       pct(100*(r.price/r.opening-1))+'，较前 5 日均量放大 '+pct(100*(r.volume_ratio-1))).join('　·　');
   }
   function showPeriod(reset=false,profilesChanged=false) {
-    const next=(days==='selected'?data.selected:days==='1'?data.rows:data['rows'+days])||[];
+    const next=data[days]||[];
+    for (const r of next) if (r.periods) r.periods=r.periods.filter(n=>n!==2);
     const selected=days==='selected';
     find('[data-days="selected"]').textContent='入选 '+(data.selected||[]).length;
     if (reset || profilesChanged || !rows.length || JSON.stringify(rows)!==JSON.stringify(next)) {
       rows=next;
       const chosen=patternFilter.value;
-      const names=[...new Set(rows.flatMap(r=>r.patterns))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+      const names=[...new Set(rows.flatMap(r=>((r.patterns&&r.patterns.length)?r.patterns:(r.entry_patterns||[]))))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
       patternFilter.replaceChildren(new Option('全部条件',''), ...names.map(name=>new Option(name,name)));
       if (!reset && names.includes(chosen)) patternFilter.value=chosen;
       render();
     }
     periods.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.days===days)));
-    find('#stock-period').textContent=selected?'1 / 2 / 3 日榜合并遴选 · 满足条件持续留池':days+' 日主力净流入前 500 名';
+    find('#stock-period').textContent=selected?'四榜合并遴选 · 独立复核留池股':tabNames[days]+'前 500 名';
     const sources=[...new Set(rows.map(r=>r.source).filter(Boolean))];
-    const source=data.relay?'SXData · Tushare':(sources.join(' / ')||'备用')+'日线（未配置中转令牌）';
+    const source='量价资金共振 '+rows.filter(r=>r.confirmed).length+' 只';
     const count=rows.filter(r=>r.date===data.day).length;
-    const excluded=new Set([...(data.rows||[]),...(data.rows2||[]),...(data.rows3||[])].filter(r=>r.excluded).map(r=>r.code)).size;
-    const extra=(data.retained_count?' · 留池 '+data.retained_count+' 只':'')+(data.risk_excluded_count?' · 利空排除 '+data.risk_excluded_count+' 只':'');
+    const excluded=new Set([...(data.rows||[]),...(data.rows3||[]),...(data.buy1||[]),...(data.buy3||[])].filter(r=>r.excluded).map(r=>r.code)).size;
+    const extra=' · 本次通过 '+(data.selected||[]).filter(r=>!r.watch_only).length+' 只'+(data.retained_count?' · 留池 '+data.retained_count+' 只':'')+(data.overextended_count?' · 透支拦截 '+data.overextended_count+' 只':'')+(data.chip_excluded_count?' · 筹码排除 '+data.chip_excluded_count+' 只':'')+(data.risk_excluded_count?' · 利空排除 '+data.risk_excluded_count+' 只':'');
     const coverage=selected?'已扫描 '+data.scanned+'/'+data.universe+' 只 · 可计算 60 周线突破 '+data.weekly_count+' 只 · 合计排除 '+excluded+' 只'+extra+' · 入选 '+rows.length+' 只':source+' · 当日日线 '+count+'/'+rows.length;
-    meta.textContent=(data.day?data.day+' · '+coverage+' · 更新于 '+data.updated+'  ':'')+
+    meta.textContent=(data.day?data.day+' · '+(data.flow_source||'牛牛股（存档）')+' · '+coverage+' · 盘中每小时刷新 · 更新于 '+data.updated+'  ':'')+
       (data.busy?(data.progress||'正在更新榜单并匹配条件…'):data.error||(data.day?'':'正在加载榜单与日线…'));
   }
   for (const button of periods) {
     button.onclick=()=>{
       days=button.dataset.days;
-      sort=days==='selected'?'patterns':'flow';
-      direction=-1;
+      flowFilter.value='';
+      sort=days==='selected'?'patterns':'rank';
+      direction=days==='selected'?-1:1;
       search.value='';
       showPeriod(true);
     };
@@ -455,8 +667,9 @@
       const res=await fetch('/stocks',force?{method:'POST',headers:{'X-ETF-Refresh':'1'}}:{cache:'no-store'});
       if (!res.ok) throw Error();
       const previousProfiles=data.profiles;
-      data=await res.json();
-      if (!data.selected) data={busy:data.busy,progress:data.progress,error:data.error};
+      const incoming=await res.json();
+      if (data.selected?.length && !incoming.selected?.length) throw Error();
+      data=incoming;
       showConditionAlerts();
       showPeriod(false,JSON.stringify(previousProfiles)!==JSON.stringify(data.profiles));
       update.disabled=data.busy;

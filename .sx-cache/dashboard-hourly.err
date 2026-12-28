@@ -1,0 +1,41 @@
+127.0.0.1 - - [28/Dec/2026 14:58:18] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:21] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:21] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:32] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:32] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:32] code 404, message Not Found
+127.0.0.1 - - [28/Dec/2026 14:58:32] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [28/Dec/2026 14:58:52] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 14:58:55] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 15:01:42] "GET /stocks HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 15:02:11] "GET /duckhead HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 15:02:12] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 15:03:40] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 15:03:41] "GET /backtest HTTP/1.1" 200 -
+Exception in thread Thread-1 (monitor):
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 102, in refresh
+    subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+  File "C:\Program Files\Python312\Lib\subprocess.py", line 573, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['C:\\Program Files\\Python312\\python.exe', 'etf_analysis.py', '--source', 'sxdata', '--no-ai', '--require-current', '--output', 'C:\\Users\\dxr\\Codex\\.report-82f5a899e2bd49199ed75155ca571351.md', '--html', 'C:\\Users\\dxr\\Codex\\.report-82f5a899e2bd49199ed75155ca571351.html']' returned non-zero exit status 2.
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 135, in monitor
+    refresh()
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 119, in refresh
+    print("当日行情未齐，保留上次数据", flush=True)
+OSError: [Errno 22] Invalid argument
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Program Files\Python312\Lib\threading.py", line 1075, in _bootstrap_inner
+    self.run()
+  File "C:\Program Files\Python312\Lib\threading.py", line 1012, in run
+    self._target(*self._args, **self._kwargs)
+  File "C:\Users\dxr\Codex\etf_dashboard.py", line 137, in monitor
+    print("刷新失败，保留原报告", exc, flush=True)
+OSError: [Errno 22] Invalid argument

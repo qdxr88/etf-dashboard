@@ -67,10 +67,6 @@
 <button type="button" id="duck-show-bottom"></button>
 <p></p>
 </div>
-<div id="duck-support-alert" class="condition-alert" role="status" hidden>
-<button type="button" id="duck-show-support"></button>
-<p></p>
-</div>
 <div class="sheet">
 <div class="toolbar">
 <span id="duck-badge">入选 0</span>
@@ -96,7 +92,7 @@
 <div id="duck-kline-tip" role="tooltip" hidden></div>
 <details><summary>条件筛选规则与数据说明</summary>
 <p><b>数据独立存储</b>　全量下载沪深北非 ST / 退市 A 股近 2 年复权日线，缓存与结果单独保存在 <code>.sx-cache/duckhead/</code>，与「钱+体态选妃」页互不冲突。每次点击「手动刷新全 A 股」会拉取最新数据覆盖旧结果。</p>
-<p><b>统一形态与排雷规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部 12 项排除规则：包括老鸭头（15 日内 1–3 日放量涨 ≥ 10%、温和缩量回落不破起涨点并窄幅横盘，或经典多头回踩金叉）、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、历史支撑位、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等全部形态；同时自动排除历史高位（分位 ≥ 80%）、60 日高位、月涨幅 ≥ 35%、高位避雷针、双顶预警、特殊价位冲高、放量至套牢区、MACD 高位死叉预警、换手/放量暴涨、流通/总市值 &lt; 50 亿、总市值 ≥ 3000 亿、ST / *ST 及重大利空（减持、解禁、立案、处罚等）。</p>
+<p><b>统一形态、N字前两笔与留池观察规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部 12 项排除规则：包括<b>N字前两笔</b>（近 2–10 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 1%–15% 不破实体半位/开盘价/20日线；若叠加 KDJ 超卖/十字星/锤头线/BIAS&lt;-5 则标记<b>N字止跌确认</b>）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：入选标的自动进入独立观察池（<code>.sx-cache/duckhead/pool.json</code>），普通形态留池观察 <b>5 个交易日</b>，N 字及缩量蓄势类形态留池观察 <b>10 个交易日</b>；期间若触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则自动移出。</p>
 <p><b>历史位置百分比</b>　按该股近 2 年复权收盘价不高于当前收盘价的交易日占比计算，≥ 80% 已自动排除，越低代表所处位置越低。</p>
 </details>
 <script>
@@ -110,7 +106,6 @@
   const progressPct = find('#duck-progress-pct'), progressFill = find('#duck-progress-fill');
   const klineTip = find('#duck-kline-tip'), indTip = find('#duck-industry-tip');
   const bottomBox = find('#duck-bottom-alert'), bottomBtn = find('#duck-show-bottom');
-  const supportBox = find('#duck-support-alert'), supportBtn = find('#duck-show-support');
 
   const money = n => n.toFixed(2), pct = n => n.toFixed(2) + '%', yes = b => b ? '是' : '否';
   const columns = [
@@ -334,14 +329,6 @@
   }
 
   function showConditionAlerts() {
-    const supports = rows.filter(r => r.support_alert && r.date === data.day);
-    supportBox.hidden = !supports.length;
-    if (supports.length) {
-      supportBtn.textContent = data.day + ' · 历史支撑位 ' + supports.length + ' 只 · 点击筛选 →';
-      supportBox.querySelector('p').textContent = supports.slice(0, 3).map(r =>
-        r.name + ' · 现价 ' + money(r.price) + ' 元，前低 ' + money(r.support.price) + ' 元'
-      ).join('　·　') + (supports.length > 3 ? ' 等' : '');
-    }
     const hits = rows.filter(r => r.bottom_alert && r.date === data.day);
     bottomBox.hidden = !hits.length;
     if (hits.length) {
@@ -354,7 +341,6 @@
   }
 
   bottomBtn.onclick = () => { patternFilter.value = '横盘挖坑首阳'; render(); };
-  supportBtn.onclick = () => { patternFilter.value = '历史支撑位'; render(); };
 
   function render() {
     headers.forEach((th, i) => {
@@ -362,9 +348,10 @@
       else th.removeAttribute('aria-sort');
     });
     const q = search.value.trim().toLowerCase();
+    const rowPats = r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || []);
     const filtered = rows.filter(r =>
-      (!patternFilter.value || (r.patterns || []).includes(patternFilter.value)) &&
-      [r.name, r.code, r.industry, ...(r.patterns || [])].join(' ').toLowerCase().includes(q)
+      (!patternFilter.value || rowPats(r).includes(patternFilter.value)) &&
+      [r.name, r.code, r.industry, ...rowPats(r)].join(' ').toLowerCase().includes(q)
     );
     drawCharts(filtered);
     filtered.sort((a, b) => {
@@ -392,10 +379,24 @@
         td.textContent = val == null || val === '' ? '—' : format ? format(val) : val;
         if (key === 'name') {
           const small = document.createElement('small');
-          small.textContent = r.code;
+          let suffix = '';
+          if (r.watch_only) {
+            const g = r.watch_gain != null ? ' · 较入选 ' + (r.watch_gain > 0 ? '+' : '') + r.watch_gain.toFixed(1) + '%' : '';
+            suffix = ' · 留池观察 ' + (r.watch_days ?? 0) + '/' + (r.watch_limit ?? 10) + '日' + (r.entry_day ? '（' + r.entry_day.slice(5) + ' 入选' + g + '）' : '');
+          } else if (r.entry_day && r.entry_day !== data.day) {
+            suffix = ' · ' + r.entry_day.slice(5) + ' 入选';
+          }
+          small.textContent = r.code + suffix;
           td.append(small);
         }
-        if (key === 'patterns') td.className = 'matches good';
+        if (key === 'patterns') {
+          if (r.watch_only && (!val || !val.length)) {
+            td.textContent = '观察中 · 原：' + ((r.entry_patterns || []).join(' · ') || '—');
+            td.className = 'matches muted';
+          } else {
+            td.className = 'matches good';
+          }
+        }
         if (key === 'percentile') td.className = val <= 35 ? 'good' : val >= 80 ? 'risk' : '';
         if (key === 'hot' && val) td.className = 'risk';
         if (key === 'bottom' && val) td.className = 'good';
@@ -436,13 +437,14 @@
       showConditionAlerts();
       if (JSON.stringify(prevRows) !== JSON.stringify(rows) || JSON.stringify(prevProfiles) !== JSON.stringify(data.profiles)) {
         const chosen = patternFilter.value;
-        const names = [...new Set(rows.flatMap(r => r.patterns || []))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+        const names = [...new Set(rows.flatMap(r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || [])))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
         patternFilter.replaceChildren(new Option('全部条件', ''), ...names.map(name => new Option(name, name)));
         if (names.includes(chosen)) patternFilter.value = chosen;
         render();
       }
-      const sourceLabel = data.relay ? 'SXData' : '腾讯/新浪/牛牛股';
-      const extra = (data.cap_excluded_count ? ' · 市值排除 ' + data.cap_excluded_count + ' 只' : '') +
+      const sourceLabel = data.relay ? (data.provider||'历史缓存') : '腾讯/新浪/牛牛股';
+      const extra = (data.retained_count ? ' · 留池观察 ' + data.retained_count + ' 只' : '') +
+                    (data.cap_excluded_count ? ' · 市值排除 ' + data.cap_excluded_count + ' 只' : '') +
                     (data.risk_excluded_count ? ' · 利空排除 ' + data.risk_excluded_count + ' 只' : '');
       const summary = data.day
         ? `${data.day} · ${sourceLabel} · 已扫描 ${data.scanned}/${data.universe} 只非 ST A 股${extra} · 入选 ${rows.length} 只 · 更新于 ${data.updated}  `

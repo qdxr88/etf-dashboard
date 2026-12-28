@@ -1,5 +1,6 @@
 """Local dashboard for the default ETF watchlist."""
 import subprocess
+import market_mcp
 import json
 import re
 import sys
@@ -18,7 +19,7 @@ URL = "http://" + HOST
 busy = Lock()
 failed = False
 token_path = ROOT / ".sxdata-token"
-daily_mode = "--daily" in sys.argv or not (token_path.exists() and token_path.stat().st_size)
+daily_mode = "--daily" in sys.argv or not (market_mcp.configured() or (token_path.exists() and token_path.stat().st_size))
 ARCHIVE = ROOT / ".sx-cache" / "closing"
 
 
@@ -72,8 +73,8 @@ def refresh_window(now):
 
 
 def stock_scheduled(now):
-    """Refresh stock screen twice per trading day: 12:00 (midday) and 15:30 (post-close)."""
-    return now.weekday() < 5 and now.strftime("%H:%M") in {"12:00", "15:30"}
+    """Refresh hourly from 09:30 through 15:30 on weekdays."""
+    return now.weekday() < 5 and now.hour in (9, 10, 11, 13, 14, 15) and now.minute == 30
 
 
 def scheduled(now, first=False):
@@ -95,10 +96,18 @@ def refresh():
     md = ROOT / f".report-{uuid4().hex}.md"
     html = md.with_suffix(".html")
     try:
-        source = "tencent" if daily_mode else "sxdata"
-        subprocess.run([sys.executable, "etf_analysis.py", "--source", source, "--no-ai",
-                        "--require-current", "--output", str(md), "--html", str(html)],
-                       cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+        source = "mcp" if market_mcp.configured() else ("tencent" if daily_mode else "sxdata")
+        cmd = [sys.executable, "etf_analysis.py", "--source", source, "--no-ai",
+               "--require-current", "--output", str(md), "--html", str(html)]
+        try:
+            subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+        except subprocess.CalledProcessError as exc:
+            if source in ("mcp", "sxdata") and exc.returncode != 2:
+                print("首选源刷新失败，自动回退腾讯财经行情", flush=True)
+                cmd[3] = "tencent"
+                subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
+            else:
+                raise
         if datetime.now(CHINA_TIME).date() != start.date():
             return
         if start.hour >= 15:
@@ -132,8 +141,8 @@ def monitor():
         if stock_scheduled(now):
             try:
                 from stock_screen import snapshot as stock_snapshot
-                stock_snapshot(force=True)
-                print(now, "已触发个股半日定时刷新", flush=True)
+                stock_snapshot()
+                print(now, "已触发个股每小时刷新检查", flush=True)
             except Exception as exc:
                 print("个股定时刷新触发失败", exc, flush=True)
         first = False
@@ -159,6 +168,15 @@ class Dashboard(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def backtest(self, force=False):
+        from selection_backtest import snapshot
+        payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def log_request(self, *args):
         if self.path != "/status":
             super().log_request(*args)
@@ -168,6 +186,8 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.stocks()
         if self.headers.get("Host") == HOST and self.path == "/duckhead":
             return self.duckhead()
+        if self.headers.get("Host") == HOST and self.path == "/backtest":
+            return self.backtest()
         if self.headers.get("Host") == HOST and self.path == "/status":
             self.send_response(200)
             self.send_header("Cache-Control", "no-store")
@@ -189,29 +209,34 @@ class Dashboard(BaseHTTPRequestHandler):
         content = content.replace(b'main{max-width:1450px;margin:auto;padding:38px clamp(14px,4vw,54px)',
                                   b'main{width:100%;margin:auto;padding:38px clamp(10px,2vw,48px)', 1)
         if not snapshot and b'<div id="stocks-view"' in content and b'<div id="etf-view">' in content:
-            from etf_analysis import DASHBOARD, duckhead_view, stock_view
+            from etf_analysis import DASHBOARD, backtest_view, duckhead_view, stock_view
             start = content.index(b'<div id="stocks-view"')
             end = content.index(b'<div id="etf-view">', start)
-            content = content[:start] + (stock_view() + duckhead_view()).encode() + content[end:]
+            content = content[:start] + (stock_view() + duckhead_view() + backtest_view()).encode() + content[end:]
             if b'href="#duckhead"' not in content:
                 content = content.replace(b'<a href="#stocks">\xe4\xb8\xaa\xe8\x82\xa1</a>',
-                                          '<a href="#stocks">钱+体态选妃</a>\n<a href="#duckhead">纯体态选妃</a>'.encode(), 1)
-                new_script = DASHBOARD.split('function showMarket()', 1)[1].split('const query =', 1)[0]
-                old_start = content.find(b'function showMarket()')
-                old_end = content.find(b'const query =', old_start)
-                if old_start != -1 and old_end != -1:
-                    content = content[:old_start] + ('function showMarket()' + new_script).encode() + content[old_end:]
+                                          '<a href="#stocks">钱+体态选妃</a>\n<a href="#duckhead">纯体态选妃</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
             else:
                 content = content.replace('<a href="#stocks">个股</a>'.encode(), '<a href="#stocks">钱+体态选妃</a>'.encode(), 1)
                 content = content.replace('<a href="#duckhead">老鸭头</a>'.encode(), '<a href="#duckhead">纯体态选妃</a>'.encode(), 1)
+                if b'href="#backtest"' not in content:
+                    content = content.replace('<a href="#duckhead">纯体态选妃</a>'.encode(),
+                                              '<a href="#duckhead">纯体态选妃</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
+            new_script = DASHBOARD.split('function showMarket()', 1)[1].split('const query =', 1)[0]
+            old_start = content.find(b'function showMarket()')
+            old_end = content.find(b'const query =', old_start)
+            if old_start != -1 and old_end != -1:
+                content = content[:old_start] + ('function showMarket()' + new_script).encode() + content[old_end:]
         if not snapshot and b'id="stocks-view"' not in content:
             # A saved closing report may predate market navigation.
-            from etf_analysis import DASHBOARD, duckhead_view, stock_view
+            from etf_analysis import DASHBOARD, backtest_view, duckhead_view, stock_view
             nav = DASHBOARD.split('<main>', 1)[1].split('<header>', 1)[0]
             script = DASHBOARD.split('function showMarket()', 1)[1].split('const query =', 1)[0]
             styles = DASHBOARD.split('.market-tabs{', 1)[1].split('header{', 1)[0]
             content = content.replace(b'</style>', ('.market-tabs{' + styles + '</style>').encode(), 1)
-            injected = nav.replace('__STOCK_VIEW__', stock_view()).replace('__DUCKHEAD_VIEW__', duckhead_view())
+            injected = (nav.replace('__STOCK_VIEW__', stock_view())
+                        .replace('__DUCKHEAD_VIEW__', duckhead_view())
+                        .replace('__BACKTEST_VIEW__', backtest_view()))
             content = content.replace(b'<main>', b'<main>' + injected.encode(), 1)
             content = content.replace(b'</main>', ('</div></main><script>function showMarket()' +
                                                    script + '</script>').encode(), 1)
@@ -228,7 +253,7 @@ class Dashboard(BaseHTTPRequestHandler):
                                   "state === 'closed' ? '休市保留上次行情 · 工作日 09:15 起检查更新' : state === 'error' ?".encode())
         if daily_mode:
             for label in ("交易时段每分钟更新", "日线缓存 · 手动刷新"):
-                content = content.replace(label.encode(), "腾讯日线 · 交易时段每 15 分钟检查".encode())
+                content = content.replace(label.encode(), "行情检查 · 交易时段每 15 分钟检查".encode())
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -259,6 +284,9 @@ class Dashboard(BaseHTTPRequestHandler):
         if (self.path == "/duckhead" and self.headers.get("Host") == HOST
                 and self.headers.get("Origin") == URL and self.headers.get("X-ETF-Refresh") == "1"):
             return self.duckhead(force=True)
+        if (self.path == "/backtest" and self.headers.get("Host") == HOST
+                and self.headers.get("Origin") == URL and self.headers.get("X-ETF-Refresh") == "1"):
+            return self.backtest(force=True)
         if not self.allowed() or self.headers.get("X-ETF-Refresh") != "1":
             return self.send_error(403)
         if not refresh_window(datetime.now(CHINA_TIME)):
