@@ -12,8 +12,13 @@ import requests
 
 ROOT = Path(__file__).resolve().parent / ".sx-cache" / "stocks" / "notices"
 INDEX = "https://np-anotice-stock.eastmoney.com/api/security/ann"
-INDEX_VERSION = 2
-WATCH = re.compile("减持|立案|退市|破产|风险警示|行政处罚|调查终结|上市流通|解除限售|解禁")
+INDEX_VERSION = 3
+WATCH = re.compile(
+    "减持|立案|退市|破产|风险警示|行政处罚|调查终结|上市流通|解除限售|解禁|"
+    "警示函|责令改正|监管警示|监管谈话|通报批评|公开谴责|纪律处分|"
+    "终止协议|终止合作|终止代理|终止经销|终止.*定增|终止.*向特定对象发行|终止.*重大资产重组|"
+    "司法冻结|轮候冻结|司法拍卖|业绩预亏|预亏|首亏|续亏"
+)
 
 REDUCTION_MIN_PCT = 1.0
 REDUCTION_HORIZON_DAYS = 30
@@ -28,6 +33,14 @@ UNLOCK_IGNORE = re.compile(r"债券|可转债|基金|ETF|权证|核查意见|法
 INVESTIGATION = re.compile(r"立案告知书|立案调查")
 INVESTIGATION_DONE = re.compile(r"调查终结|结案|撤案|不予立案|解除立案")
 PENALTY = re.compile(r"行政处罚(?:事先)?告知书|行政处罚决定书")
+REGULATORY_ACTION = re.compile(r"警示函|责令改正|监管警示|监管谈话|通报批评|公开谴责|纪律处分")
+CONTRACT_TERMINATION = re.compile(
+    r"终止.*(?:协议|合作|代理|经销|合同|重大资产重组|向特定对象发行|定增)|解除.*(?:独家|经销|代理|合作).*协议"
+)
+CONTRACT_IGNORE = re.compile(r"减持|回购|激励|持股计划|委托理财|理财|担保|募投|募集资金|租赁|关联交易")
+JUDICIAL_FREEZE = re.compile(r"司法冻结|轮候冻结|司法拍卖|强制平仓|违约处置")
+JUDICIAL_IGNORE = re.compile(r"解除.*冻结|破产企业财产处置专用账户")
+LOSS_WARNING = re.compile(r"业绩预亏|预计亏损|首亏|续亏")
 SEVERE_RISK = re.compile(
     r"实施(?:退市|其他)风险警示|可能被终止上市|终止上市|申请破产重整|被申请破产|受理.*破产重整|公司.*破产清算"
 )
@@ -249,12 +262,20 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
                                   detail=f"{n['day']} 证监会立案调查"))
                 break
 
-    # 2. Recent administrative penalty (within 90 days)
+    # 2. Recent administrative penalty or regulatory sanction (within 180 days)
     penalty_cutoff = str(today - timedelta(days=90))
     for n in ordered:
         if n["day"] >= penalty_cutoff and PENALTY.search(n["title"]):
             risks.append(dict(kind="行政处罚", day=n["day"], title=n["title"],
                               detail=f"{n['day']} 收到行政处罚告知/决定"))
+            break
+
+    reg_cutoff = str(today - timedelta(days=180))
+    for n in ordered:
+        if n["day"] >= reg_cutoff and REGULATORY_ACTION.search(n["title"]):
+            short = n["title"].split(":", 1)[-1]
+            risks.append(dict(kind="监管警示", day=n["day"], title=n["title"],
+                              detail=f"{n['day']} {short}"))
             break
 
     # 3. Delisting / risk warning / bankruptcy restructuring
@@ -263,6 +284,42 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
         if SEVERE_RISK.search(title) and not SEVERE_IGNORE.search(title):
             short = title.split(":", 1)[-1]
             risks.append(dict(kind="重大风险", day=n["day"], title=title,
+                              detail=f"{n['day']} {short}"))
+            break
+
+    # 3b. Major contract/cooperation/offering termination (within 90 days)
+    term_cutoff = str(today - timedelta(days=90))
+    for n in ordered:
+        if n["day"] < term_cutoff:
+            break
+        title = n["title"]
+        if CONTRACT_TERMINATION.search(title) and not CONTRACT_IGNORE.search(title):
+            short = title.split(":", 1)[-1]
+            risks.append(dict(kind="重大终止", day=n["day"], title=title,
+                              detail=f"{n['day']} {short}"))
+            break
+
+    # 3c. Judicial share freeze / auction (within 120 days)
+    freeze_cutoff = str(today - timedelta(days=120))
+    for n in ordered:
+        if n["day"] < freeze_cutoff:
+            break
+        title = n["title"]
+        if JUDICIAL_FREEZE.search(title) and not JUDICIAL_IGNORE.search(title):
+            short = title.split(":", 1)[-1]
+            risks.append(dict(kind="司法冻结", day=n["day"], title=title,
+                              detail=f"{n['day']} {short}"))
+            break
+
+    # 3d. Earnings loss warning notice (within 120 days)
+    loss_cutoff = str(today - timedelta(days=120))
+    for n in ordered:
+        if n["day"] < loss_cutoff:
+            break
+        title = n["title"]
+        if LOSS_WARNING.search(title):
+            short = title.split(":", 1)[-1]
+            risks.append(dict(kind="业绩预亏", day=n["day"], title=title,
                               detail=f"{n['day']} {short}"))
             break
 
@@ -488,12 +545,146 @@ def tushare_unlocks(today):
     return cleaned
 
 
+def _eastmoney_earnings_one(code):
+    """Fetch latest cumulative & single-quarter net profit / YoY from Eastmoney F10."""
+    sym = ("SH" if code.startswith("6") else "SZ" if code.startswith(("0", "3")) else "BJ") + code
+    try:
+        r = requests.get(
+            "https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew",
+            params={"type": 0, "code": sym},
+            timeout=(4, 8),
+        )
+        r.raise_for_status()
+        rows = r.json().get("data") or []
+    except (requests.RequestException, ValueError, TypeError):
+        return None
+    if not rows:
+        return None
+    latest = rows[0]
+    period = str(latest.get("REPORT_DATE_NAME") or "")
+    net = latest.get("PARENTNETPROFIT")
+    yoy = latest.get("PARENTNETPROFITTZ")
+    # Compute latest single-quarter profit & YoY when possible (Q2/Q3/Q4)
+    q_net = None
+    q_yoy = None
+    by_name = {str(x.get("REPORT_DATE_NAME") or ""): x for x in rows}
+    m = re.match(r"(20\d{2})(中报|三季报|年报)", period)
+    if m and net is not None:
+        yr, tag = int(m[1]), m[2]
+        prev_tag = {"中报": "一季报", "三季报": "中报", "年报": "三季报"}[tag]
+        prev_row = by_name.get(f"{yr}{prev_tag}")
+        if prev_row and prev_row.get("PARENTNETPROFIT") is not None:
+            q_net = float(net) - float(prev_row["PARENTNETPROFIT"])
+            ly_cur = by_name.get(f"{yr - 1}{tag}")
+            ly_prev = by_name.get(f"{yr - 1}{prev_tag}")
+            if (ly_cur and ly_prev and ly_cur.get("PARENTNETPROFIT") is not None
+                    and ly_prev.get("PARENTNETPROFIT") is not None):
+                ly_q = float(ly_cur["PARENTNETPROFIT"]) - float(ly_prev["PARENTNETPROFIT"])
+                if ly_q > 0:
+                    q_yoy = round((q_net / ly_q - 1.0) * 100.0, 2)
+    return dict(
+        period=period,
+        net=round(float(net) / 1e8, 2) if net is not None else None,
+        yoy=round(float(yoy), 2) if yoy is not None else None,
+        q_net=round(q_net / 1e8, 2) if q_net is not None else None,
+        q_yoy=q_yoy,
+    )
+
+
+def evaluate_earnings(info):
+    """Return an earnings risk dict if latest financial report shows loss or steep profit drop."""
+    if not info:
+        return None
+    period = info.get("period") or "最新财报"
+    net = info.get("net")
+    yoy = info.get("yoy")
+    q_net = info.get("q_net")
+    q_yoy = info.get("q_yoy")
+    if net is not None and net < 0:
+        detail = f"{period}归母净利亏损 {net:+.2f} 亿" + (f"（同比 {yoy:+.1f}%）" if yoy is not None else "")
+        return dict(kind="业绩亏损", day=period, detail=detail, source="财报")
+    if q_net is not None and q_net < 0:
+        detail = f"{period}单季归母净利亏损 {q_net:+.2f} 亿" + (f"（单季同比 {q_yoy:+.1f}%）" if q_yoy is not None else "")
+        return dict(kind="业绩转亏", day=period, detail=detail, source="财报")
+    if yoy is not None and yoy <= -35.0:
+        detail = f"{period}归母净利同比下滑 {yoy:.1f}%"
+        return dict(kind="业绩大降", day=period, detail=detail, source="财报")
+    if q_yoy is not None and q_yoy <= -40.0:
+        detail = f"{period}单季归母净利同比下滑 {q_yoy:.1f}%"
+        return dict(kind="单季业绩大降", day=period, detail=detail, source="财报")
+    return None
+
+
+def fetch_earnings_risks(codes, today):
+    """Fetch & cache latest financial risk flags for candidate codes (Tushare / Eastmoney F10)."""
+    codes = sorted(set(codes))
+    if not codes:
+        return {}
+    cache_path = ROOT / f"fina_{today.strftime('%Y%m%d')}.json"
+    cached = {}
+    if cache_path.exists():
+        try:
+            cached = json.loads(cache_path.read_bytes())
+        except (OSError, ValueError):
+            cached = {}
+    missing = [c for c in codes if c not in cached]
+    if missing:
+        with ThreadPoolExecutor(6) as pool:
+            for code, info in zip(missing, pool.map(_eastmoney_earnings_one, missing)):
+                if info is not None:
+                    cached[code] = info
+        save(cache_path, cached)
+    result = {}
+    for code in codes:
+        risk = evaluate_earnings(cached.get(code))
+        if risk:
+            result[code] = risk
+    return result
+
+
+def tushare_pledges(codes, today):
+    """Check high share-pledge ratio (>= 30% of total shares) via Tushare pledge_stat when available."""
+    if not codes:
+        return {}
+    cache_path = ROOT / f"ts_pledge_{today.strftime('%Y%m%d')}.json"
+    cached = {}
+    if cache_path.exists() and time.time() - cache_path.stat().st_mtime < 6 * 3600:
+        try:
+            cached = json.loads(cache_path.read_bytes())
+        except (OSError, ValueError):
+            cached = {}
+    missing = [c for c in sorted(set(codes)) if c not in cached]
+    if missing:
+        for code in missing:
+            ts_code = code + (".SH" if code.startswith("6") else ".SZ" if code.startswith(("0", "3")) else ".BJ")
+            rows = _ts_pro_records("pledge_stat", dict(ts_code=ts_code), fields="ts_code,end_date,pledge_ratio")
+            if rows:
+                ratio = rows[0].get("pledge_ratio")
+                end_d = _fmt_ymd(rows[0].get("end_date"))
+                cached[code] = dict(ratio=ratio, day=end_d)
+            else:
+                # If Tushare token is invalid/unavailable, stop probing immediately.
+                break
+        if cached:
+            save(cache_path, cached)
+    out = {}
+    for code in codes:
+        info = cached.get(code)
+        if info and info.get("ratio") is not None and float(info["ratio"]) >= 30.0:
+            ratio = float(info["ratio"])
+            out[code] = dict(kind="高质押风险", day=info.get("day") or str(today),
+                             detail=f"Tushare 累计质押比例 {ratio:.1f}%（≥ 30%）", source="Tushare")
+    return out
+
+
 def screen_risks(stocks, today, fallback=None):
-    """Evaluate major negative risks for a dict of {code: name} combining Tushare + announcements."""
+    """Evaluate major negative risks for a dict of {code: name} combining Tushare + internet sources."""
     if not stocks:
         return {}
     ts_red = {}
     ts_unlock = {}
+    ts_pledge = {}
+    earnings_map = {}
     try:
         ts_red = tushare_reductions(today)
     except Exception:
@@ -502,6 +693,14 @@ def screen_risks(stocks, today, fallback=None):
         ts_unlock = tushare_unlocks(today)
     except Exception:
         ts_unlock = {}
+    try:
+        ts_pledge = tushare_pledges(list(stocks), today)
+    except Exception:
+        ts_pledge = {}
+    try:
+        earnings_map = fetch_earnings_risks(list(stocks), today)
+    except Exception:
+        earnings_map = {}
     try:
         by_code = announcements(list(stocks), today)
     except Exception:
@@ -513,6 +712,10 @@ def screen_risks(stocks, today, fallback=None):
                     base[code].append(ts_red[code])
                 if code in ts_unlock and "限售股解禁" not in kinds:
                     base[code].append(ts_unlock[code])
+                if code in ts_pledge and "高质押风险" not in kinds:
+                    base[code].append(ts_pledge[code])
+                if code in earnings_map and not kinds.intersection({"业绩亏损", "业绩转亏", "业绩大降", "单季业绩大降"}):
+                    base[code].append(earnings_map[code])
             return base
         by_code = {code: [] for code in stocks}
 
@@ -524,6 +727,10 @@ def screen_risks(stocks, today, fallback=None):
             risks.append(ts_red[code])
         if code in ts_unlock and "限售股解禁" not in kinds:
             risks.append(ts_unlock[code])
+        if code in ts_pledge and "高质押风险" not in kinds:
+            risks.append(ts_pledge[code])
+        if code in earnings_map and not kinds.intersection({"业绩亏损", "业绩转亏", "业绩大降", "单季业绩大降"}):
+            risks.append(earnings_map[code])
         return code, risks
 
     with ThreadPoolExecutor(4) as pool:

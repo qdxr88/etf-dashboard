@@ -585,6 +585,32 @@ class StockScreenTest(unittest.TestCase):
         self.assertTrue(duckhead_screen.is_st("*st某某"))
         self.assertFalse(duckhead_screen.is_st("平安银行"))
 
+    def test_expanded_major_negative_risks(self):
+        today = date(2026, 12, 29)
+        # Regulatory warning, major contract termination, judicial freeze
+        notices = [
+            dict(day="2026-10-30", title="关于对公司及有关责任人予以监管警示的决定", id="AN30"),
+            dict(day="2026-12-21", title="关于与合作方签署《终止协议》的公告", id="AN31"),
+            dict(day="2026-10-10", title="关于股东部分股份被司法冻结的公告", id="AN32"),
+        ]
+        risks = stock_risks.evaluate_stock("300122", "示例股", notices, today)
+        kinds = {r["kind"] for r in risks}
+        self.assertTrue({"监管警示", "重大终止", "司法冻结"}.issubset(kinds))
+
+        # Non-negative terminations (buyback / incentive / reduction termination) must NOT trigger
+        benign = [
+            dict(day="2026-12-20", title="关于提前终止减持计划的公告", id="AN33"),
+            dict(day="2026-12-20", title="关于解除股东部分股份司法冻结的公告", id="AN34"),
+        ]
+        self.assertEqual(stock_risks.evaluate_stock("300122", "示例股", benign, today), [])
+
+        # Earnings risk rules: cumulative loss, single-quarter loss, steep YoY drop
+        self.assertEqual(stock_risks.evaluate_earnings(dict(period="2026三季报", net=-0.91, yoy=-107.0))["kind"], "业绩亏损")
+        self.assertEqual(stock_risks.evaluate_earnings(dict(period="2026三季报", net=1.37, yoy=-20.0, q_net=-0.42, q_yoy=-174.0))["kind"], "业绩转亏")
+        self.assertEqual(stock_risks.evaluate_earnings(dict(period="2026三季报", net=12.88, yoy=-39.5))["kind"], "业绩大降")
+        self.assertEqual(stock_risks.evaluate_earnings(dict(period="2026三季报", net=2.0, yoy=-15.0, q_net=0.5, q_yoy=-47.5))["kind"], "单季业绩大降")
+        self.assertIsNone(stock_risks.evaluate_earnings(dict(period="2026三季报", net=5.0, yoy=12.0, q_net=1.8, q_yoy=8.0)))
+
     def test_low_position_shrinking_volume_harami(self):
         # 25 sessions: mostly around 14-15 (high), then down to ~13 with shrinking bearish inside bar
         days = pd.bdate_range(end="2026-12-24", periods=25).strftime("%Y-%m-%d")
