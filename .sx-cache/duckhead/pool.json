@@ -1,1 +1,242 @@
-{"002967": {"code": "002967", "name": "广电计量", "entry_day": "2026-12-28", "entry_price": 18.02, "entry_patterns": ["温和放量小阳线堆", "上升三角形", "量价齐升(未透支)"], "watch_limit": 5}, "603173": {"code": "603173", "name": "福斯达", "entry_day": "2026-12-25", "entry_price": 37.93, "entry_patterns": ["周线突破60周均线", "温和放量小阳线堆", "量价齐升(未透支)"], "watch_limit": 5}, "601360": {"code": "601360", "name": "三六零", "entry_day": "2026-12-28", "entry_price": 9.41, "entry_patterns": ["N字起步", "量价齐升(未透支)"], "watch_limit": 10}, "688518": {"code": "688518", "name": "联赢激光", "entry_day": "2026-12-25", "entry_price": 22.2, "entry_patterns": ["N字起步", "量价齐升(未透支)"], "watch_limit": 10}, "601089": {"code": "601089", "name": "福元医药", "entry_day": "2026-12-28", "entry_price": 14.89, "entry_patterns": ["阳包阴", "一阳穿三线"], "watch_limit": 5}, "603256": {"code": "603256", "name": "宏和科技", "entry_day": "2026-12-28", "entry_price": 65.56, "entry_patterns": ["阳包阴", "V形反转"], "watch_limit": 5}, "603115": {"code": "603115", "name": "海星股份", "entry_day": "2026-12-28", "entry_price": 36.52, "entry_patterns": ["阳包阴", "V形反转"], "watch_limit": 5}, "600113": {"code": "600113", "name": "浙江东日", "entry_day": "2026-12-28", "entry_price": 18.49, "entry_patterns": ["地量见地价后放量"], "watch_limit": 5}, "688248": {"code": "688248", "name": "南网科技", "entry_day": "2026-12-28", "entry_price": 35.08, "entry_patterns": ["阳包阴"], "watch_limit": 5}, "002463": {"code": "002463", "name": "沪电股份", "entry_day": "2026-12-28", "entry_price": 67.55, "entry_patterns": ["阳包阴"], "watch_limit": 5}, "301286": {"code": "301286", "name": "侨源股份", "entry_day": "2026-12-28", "entry_price": 35.75, "entry_patterns": ["旭日东升"], "watch_limit": 5}, "605117": {"code": "605117", "name": "德业股份", "entry_day": "2026-12-28", "entry_price": 61.78, "entry_patterns": ["阳包阴"], "watch_limit": 5}, "300408": {"code": "300408", "name": "三环集团", "entry_day": "2026-12-28", "entry_price": 59.53, "entry_patterns": ["阳包阴"], "watch_limit": 5}, "002645": {"code": "002645", "name": "华宏科技", "entry_day": "2026-12-25", "entry_price": 13.54, "entry_patterns": ["旭日东升", "N字起步", "对称三角形", "VCP波动收敛", "上升三角形"], "watch_limit": 10}, "600626": {"code": "600626", "name": "申达股份", "entry_day": "2026-12-25", "entry_price": 4.24, "entry_patterns": ["周线突破60周均线"], "watch_limit": 5}, "002245": {"code": "002245", "name": "蔚蓝锂芯", "entry_day": "2026-12-28", "entry_price": 11.29, "entry_patterns": ["量价齐升", "圆弧底"], "watch_limit": 5}, "603025": {"code": "603025", "name": "大豪科技", "entry_day": "2026-12-28", "entry_price": 14.6, "entry_patterns": ["周线突破60周均线", "老鸭头"], "watch_limit": 10}, "002027": {"code": "002027", "name": "分众传媒", "entry_day": "2026-12-28", "entry_price": 5.6, "entry_patterns": ["老鸭头"], "watch_limit": 10}, "601818": {"code": "601818", "name": "光大银行", "entry_day": "2026-12-28", "entry_price": 3.23, "entry_patterns": ["金叉起步"], "watch_limit": 5}, "002338": {"code": "002338", "name": "奥普光电", "entry_day": "2026-12-28", "entry_price": 46.99, "entry_patterns": ["周线突破60周均线"], "watch_limit": 5}, "301039": {"code": "301039", "name": "中集车辆", "entry_day": "2026-12-25", "entry_price": 8.19, "entry_patterns": ["周线突破60周均线"], "watch_limit": 5}, "600015": {"code": "600015", "name": "华夏银行", "entry_day": "2026-12-28", "entry_price": 6.9, "entry_patterns": ["金叉共振"], "watch_limit": 5}, "688499": {"code": "688499", "name": "利元亨", "entry_day": "2026-12-25", "entry_price": 39.55, "entry_patterns": ["上升楔形突破", "VCP波动收敛", "对称三角形", "圆弧底"], "watch_limit": 5}, "002580": {"code": "002580", "name": "圣阳股份", "entry_day": "2026-12-25", "entry_price": 15.82, "entry_patterns": ["阳包阴", "上升三角形", "金叉起步", "一阳穿三线"], "watch_limit": 5}}
+{
+  "002967": {
+    "code": "002967",
+    "name": "广电计量",
+    "entry_day": "2026-12-28",
+    "entry_price": 18.02,
+    "entry_patterns": [
+      "温和放量小阳线堆",
+      "上升三角形",
+      "量价齐升(未透支)"
+    ],
+    "watch_limit": 5
+  },
+  "688518": {
+    "code": "688518",
+    "name": "联赢激光",
+    "entry_day": "2026-12-25",
+    "entry_price": 22.2,
+    "entry_patterns": [
+      "N字起步",
+      "量价齐升(未透支)"
+    ],
+    "watch_limit": 10
+  },
+  "601089": {
+    "code": "601089",
+    "name": "福元医药",
+    "entry_day": "2026-12-28",
+    "entry_price": 14.89,
+    "entry_patterns": [
+      "阳包阴",
+      "一阳穿三线"
+    ],
+    "watch_limit": 5
+  },
+  "603256": {
+    "code": "603256",
+    "name": "宏和科技",
+    "entry_day": "2026-12-28",
+    "entry_price": 65.56,
+    "entry_patterns": [
+      "阳包阴",
+      "V形反转"
+    ],
+    "watch_limit": 5
+  },
+  "603115": {
+    "code": "603115",
+    "name": "海星股份",
+    "entry_day": "2026-12-28",
+    "entry_price": 36.52,
+    "entry_patterns": [
+      "阳包阴",
+      "V形反转"
+    ],
+    "watch_limit": 5
+  },
+  "600113": {
+    "code": "600113",
+    "name": "浙江东日",
+    "entry_day": "2026-12-28",
+    "entry_price": 18.49,
+    "entry_patterns": [
+      "地量见地价后放量"
+    ],
+    "watch_limit": 5
+  },
+  "688248": {
+    "code": "688248",
+    "name": "南网科技",
+    "entry_day": "2026-12-28",
+    "entry_price": 35.08,
+    "entry_patterns": [
+      "阳包阴"
+    ],
+    "watch_limit": 5
+  },
+  "002463": {
+    "code": "002463",
+    "name": "沪电股份",
+    "entry_day": "2026-12-28",
+    "entry_price": 67.55,
+    "entry_patterns": [
+      "阳包阴"
+    ],
+    "watch_limit": 5
+  },
+  "301286": {
+    "code": "301286",
+    "name": "侨源股份",
+    "entry_day": "2026-12-28",
+    "entry_price": 35.75,
+    "entry_patterns": [
+      "旭日东升"
+    ],
+    "watch_limit": 5
+  },
+  "605117": {
+    "code": "605117",
+    "name": "德业股份",
+    "entry_day": "2026-12-28",
+    "entry_price": 61.78,
+    "entry_patterns": [
+      "阳包阴"
+    ],
+    "watch_limit": 5
+  },
+  "300408": {
+    "code": "300408",
+    "name": "三环集团",
+    "entry_day": "2026-12-28",
+    "entry_price": 59.53,
+    "entry_patterns": [
+      "阳包阴"
+    ],
+    "watch_limit": 5
+  },
+  "002645": {
+    "code": "002645",
+    "name": "华宏科技",
+    "entry_day": "2026-12-25",
+    "entry_price": 13.54,
+    "entry_patterns": [
+      "旭日东升",
+      "N字起步",
+      "对称三角形",
+      "VCP波动收敛",
+      "上升三角形"
+    ],
+    "watch_limit": 10
+  },
+  "600626": {
+    "code": "600626",
+    "name": "申达股份",
+    "entry_day": "2026-12-25",
+    "entry_price": 4.24,
+    "entry_patterns": [
+      "周线突破60周均线"
+    ],
+    "watch_limit": 5
+  },
+  "002245": {
+    "code": "002245",
+    "name": "蔚蓝锂芯",
+    "entry_day": "2026-12-28",
+    "entry_price": 11.29,
+    "entry_patterns": [
+      "量价齐升",
+      "圆弧底"
+    ],
+    "watch_limit": 5
+  },
+  "002027": {
+    "code": "002027",
+    "name": "分众传媒",
+    "entry_day": "2026-12-28",
+    "entry_price": 5.6,
+    "entry_patterns": [
+      "老鸭头"
+    ],
+    "watch_limit": 10
+  },
+  "300979": {
+    "code": "300979",
+    "name": "华利集团",
+    "entry_day": "2026-12-25",
+    "entry_price": 42.54,
+    "entry_patterns": [
+      "上升楔形突破",
+      "金叉起步",
+      "老鸭头",
+      "周线突破60周均线"
+    ],
+    "watch_limit": 10
+  },
+  "601818": {
+    "code": "601818",
+    "name": "光大银行",
+    "entry_day": "2026-12-28",
+    "entry_price": 3.23,
+    "entry_patterns": [
+      "金叉起步"
+    ],
+    "watch_limit": 5
+  },
+  "002338": {
+    "code": "002338",
+    "name": "奥普光电",
+    "entry_day": "2026-12-28",
+    "entry_price": 46.99,
+    "entry_patterns": [
+      "周线突破60周均线"
+    ],
+    "watch_limit": 5
+  },
+  "301039": {
+    "code": "301039",
+    "name": "中集车辆",
+    "entry_day": "2026-12-25",
+    "entry_price": 8.19,
+    "entry_patterns": [
+      "周线突破60周均线"
+    ],
+    "watch_limit": 5
+  },
+  "600015": {
+    "code": "600015",
+    "name": "华夏银行",
+    "entry_day": "2026-12-28",
+    "entry_price": 6.9,
+    "entry_patterns": [
+      "金叉共振"
+    ],
+    "watch_limit": 5
+  },
+  "688499": {
+    "code": "688499",
+    "name": "利元亨",
+    "entry_day": "2026-12-25",
+    "entry_price": 39.55,
+    "entry_patterns": [
+      "上升楔形突破",
+      "VCP波动收敛",
+      "对称三角形",
+      "圆弧底"
+    ],
+    "watch_limit": 5
+  },
+  "002580": {
+    "code": "002580",
+    "name": "圣阳股份",
+    "entry_day": "2026-12-25",
+    "entry_price": 15.82,
+    "entry_patterns": [
+      "阳包阴",
+      "上升三角形",
+      "金叉起步",
+      "一阳穿三线"
+    ],
+    "watch_limit": 5
+  }
+}

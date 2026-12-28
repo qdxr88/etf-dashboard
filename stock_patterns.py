@@ -230,12 +230,12 @@ def healthy_volume_price(o, c, h, l, v, m5, m10, m20):
         return False
     if not (float(c[-1]) > float(m5[-1]) >= float(m10[-1]) * 0.995 and float(c[-1]) > float(m20[-1])):
         return False
-    # 2. Gains not overextended (5d < 15%, 10d < 22%, 20d < 25%, BIAS20 <= 12%)
+    # 2. Gains not overextended (5d < 15%, 10d < 22%, 20d < 20%, BIAS20 <= 12%)
     ret5 = (float(c[-1]) / float(c[-6]) - 1.0) * 100.0 if float(c[-6]) > 0 else 0.0
     ret10 = (float(c[-1]) / float(c[-11]) - 1.0) * 100.0 if float(c[-11]) > 0 else 0.0
     ret20 = (float(c[-1]) / float(c[-21]) - 1.0) * 100.0 if float(c[-21]) > 0 else 0.0
     bias20 = (float(c[-1]) / float(m20[-1]) - 1.0) * 100.0
-    if ret5 >= 15.0 or ret10 >= 22.0 or ret20 >= 25.0 or bias20 > 12.0:
+    if ret5 >= 15.0 or ret10 >= 22.0 or ret20 >= 20.0 or bias20 > 12.0:
         return False
     # 3. Moderate sustained volume expansion (not a 1-day blow-off spike) + up-day vol > down-day vol
     prior5_v = float(v[-8:-3].mean())

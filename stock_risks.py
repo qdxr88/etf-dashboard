@@ -545,8 +545,57 @@ def tushare_unlocks(today):
     return cleaned
 
 
+def _lrb_fx_fv(row):
+    """Extract (fair_value_change_yi, fx_loss_yi) from an Eastmoney LRB row."""
+    if not row:
+        return None, None
+    fv_raw = row.get("FAIRVALUE_CHANGE_INCOME")
+    fv = float(fv_raw) / 1e8 if fv_raw is not None else None
+    fx = None
+    fe = row.get("FINANCE_EXPENSE")
+    ie = row.get("FE_INTEREST_EXPENSE")
+    ii = row.get("FE_INTEREST_INCOME")
+    if fe is not None and (ie is not None or ii is not None):
+        # 财务费用 = 利息费用 - 利息收入 + 汇兑净损失 + 其他；正值代表净汇兑/其他财务损失
+        fx = (float(fe) - (float(ie or 0.0) - float(ii or 0.0))) / 1e8
+    elif row.get("EXCHANGE_INCOME") is not None:
+        # 金融类报表直接披露汇兑收益（负值代表汇兑损失）
+        fx = -float(row["EXCHANGE_INCOME"]) / 1e8
+    return fv, fx
+
+
+def _eastmoney_lrb_map(sym, dates):
+    """Fetch Eastmoney F10 income statement rows for given YYYY-MM-DD report dates."""
+    dates = [d for d in dates if d]
+    if not dates:
+        return {}
+    try:
+        r = requests.get(
+            "https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/lrbAjaxNew",
+            params={
+                "companyType": 4,
+                "reportDateType": 0,
+                "reportType": 1,
+                "dates": ",".join(dates),
+                "code": sym,
+            },
+            timeout=(4, 8),
+        )
+        r.raise_for_status()
+        rows = r.json().get("data") or []
+    except (requests.RequestException, ValueError, TypeError):
+        return {}
+    out = {}
+    for row in rows:
+        d = str(row.get("REPORT_DATE") or "")[:10]
+        if d:
+            out[d] = row
+    return out
+
+
 def _eastmoney_earnings_one(code):
-    """Fetch latest cumulative & single-quarter net profit / YoY from Eastmoney F10."""
+    """Fetch latest cumulative & single-quarter net profit / YoY from Eastmoney F10,
+    and when flagged, fetch income statement to forgive FX exchange loss & fair-value loss."""
     sym = ("SH" if code.startswith("6") else "SZ" if code.startswith(("0", "3")) else "BJ") + code
     try:
         r = requests.get(
@@ -562,44 +611,92 @@ def _eastmoney_earnings_one(code):
         return None
     latest = rows[0]
     period = str(latest.get("REPORT_DATE_NAME") or "")
+    cur_date = str(latest.get("REPORT_DATE") or "")[:10]
     net = latest.get("PARENTNETPROFIT")
     yoy = latest.get("PARENTNETPROFITTZ")
     # Compute latest single-quarter profit & YoY when possible (Q2/Q3/Q4)
     q_net = None
     q_yoy = None
+    ly_net = None
+    ly_q_net = None
+    prev_date = ly_cur_date = ly_prev_date = ""
     by_name = {str(x.get("REPORT_DATE_NAME") or ""): x for x in rows}
-    m = re.match(r"(20\d{2})(中报|三季报|年报)", period)
+    m = re.match(r"(20\d{2})(一季报|中报|三季报|年报)", period)
     if m and net is not None:
         yr, tag = int(m[1]), m[2]
-        prev_tag = {"中报": "一季报", "三季报": "中报", "年报": "三季报"}[tag]
-        prev_row = by_name.get(f"{yr}{prev_tag}")
-        if prev_row and prev_row.get("PARENTNETPROFIT") is not None:
-            q_net = float(net) - float(prev_row["PARENTNETPROFIT"])
-            ly_cur = by_name.get(f"{yr - 1}{tag}")
-            ly_prev = by_name.get(f"{yr - 1}{prev_tag}")
-            if (ly_cur and ly_prev and ly_cur.get("PARENTNETPROFIT") is not None
-                    and ly_prev.get("PARENTNETPROFIT") is not None):
-                ly_q = float(ly_cur["PARENTNETPROFIT"]) - float(ly_prev["PARENTNETPROFIT"])
-                if ly_q > 0:
-                    q_yoy = round((q_net / ly_q - 1.0) * 100.0, 2)
-    return dict(
+        ly_cur = by_name.get(f"{yr - 1}{tag}")
+        if ly_cur and ly_cur.get("PARENTNETPROFIT") is not None:
+            ly_net = float(ly_cur["PARENTNETPROFIT"]) / 1e8
+            ly_cur_date = str(ly_cur.get("REPORT_DATE") or "")[:10]
+        prev_tag = {"中报": "一季报", "三季报": "中报", "年报": "三季报"}.get(tag)
+        if prev_tag:
+            prev_row = by_name.get(f"{yr}{prev_tag}")
+            if prev_row and prev_row.get("PARENTNETPROFIT") is not None:
+                prev_date = str(prev_row.get("REPORT_DATE") or "")[:10]
+                q_net = float(net) - float(prev_row["PARENTNETPROFIT"])
+                ly_prev = by_name.get(f"{yr - 1}{prev_tag}")
+                if ly_cur and ly_prev and ly_cur.get("PARENTNETPROFIT") is not None and ly_prev.get("PARENTNETPROFIT") is not None:
+                    ly_prev_date = str(ly_prev.get("REPORT_DATE") or "")[:10]
+                    ly_q = float(ly_cur["PARENTNETPROFIT"]) - float(ly_prev["PARENTNETPROFIT"])
+                    ly_q_net = ly_q / 1e8
+                    if ly_q > 0:
+                        q_yoy = round((q_net / ly_q - 1.0) * 100.0, 2)
+    info = dict(
         period=period,
         net=round(float(net) / 1e8, 2) if net is not None else None,
         yoy=round(float(yoy), 2) if yoy is not None else None,
         q_net=round(q_net / 1e8, 2) if q_net is not None else None,
         q_yoy=q_yoy,
     )
+    # Only query income statement (lrbAjaxNew) when raw earnings would trigger a risk.
+    if evaluate_earnings(info) is not None and cur_date:
+        lrb = _eastmoney_lrb_map(sym, [cur_date, prev_date, ly_cur_date, ly_prev_date])
+        if cur_date in lrb:
+            tax_keep = 0.85  # 保守按 15% 所得税率折算税后影响
+            fv_cur, fx_cur = _lrb_fx_fv(lrb.get(cur_date))
+            fv_ly, fx_ly = _lrb_fx_fv(lrb.get(ly_cur_date))
+            pardon_cur = max(0.0, -(fv_cur or 0.0)) + max(0.0, fx_cur or 0.0)
+            pardon_ly = max(0.0, -(fv_ly or 0.0)) + max(0.0, fx_ly or 0.0)
+            if info["net"] is not None and pardon_cur > 0.05:
+                adj_net = round(info["net"] + pardon_cur * tax_keep, 2)
+                info["adj_net"] = adj_net
+                info["fx_loss"] = round(max(0.0, fx_cur or 0.0), 2)
+                info["fv_loss"] = round(max(0.0, -(fv_cur or 0.0)), 2)
+                if ly_net is not None:
+                    adj_ly = ly_net + pardon_ly * tax_keep
+                    if adj_ly > 0:
+                        info["adj_yoy"] = round((adj_net / adj_ly - 1.0) * 100.0, 2)
+            if info["q_net"] is not None and prev_date in lrb:
+                fv_prev, fx_prev = _lrb_fx_fv(lrb.get(prev_date))
+                q_fv = (fv_cur - fv_prev) if (fv_cur is not None and fv_prev is not None) else None
+                q_fx = (fx_cur - fx_prev) if (fx_cur is not None and fx_prev is not None) else None
+                q_pardon = max(0.0, -(q_fv or 0.0)) + max(0.0, q_fx or 0.0)
+                if q_pardon > 0.05:
+                    adj_q_net = round(info["q_net"] + q_pardon * tax_keep, 2)
+                    info["adj_q_net"] = adj_q_net
+                    info["q_fx_loss"] = round(max(0.0, q_fx or 0.0), 2)
+                    info["q_fv_loss"] = round(max(0.0, -(q_fv or 0.0)), 2)
+                    if ly_q_net is not None:
+                        fv_ly_p, fx_ly_p = _lrb_fx_fv(lrb.get(ly_prev_date))
+                        ly_q_fv = (fv_ly - fv_ly_p) if (fv_ly is not None and fv_ly_p is not None) else None
+                        ly_q_fx = (fx_ly - fx_ly_p) if (fx_ly is not None and fx_ly_p is not None) else None
+                        ly_q_pardon = max(0.0, -(ly_q_fv or 0.0)) + max(0.0, ly_q_fx or 0.0)
+                        adj_ly_q = ly_q_net + ly_q_pardon * tax_keep
+                        if adj_ly_q > 0:
+                            info["adj_q_yoy"] = round((adj_q_net / adj_ly_q - 1.0) * 100.0, 2)
+    return info
 
 
 def evaluate_earnings(info):
-    """Return an earnings risk dict if latest financial report shows loss or steep profit drop."""
+    """Return an earnings risk dict if latest financial report shows loss or steep profit drop.
+    Losses/drops caused by FX exchange loss or fair-value change loss are forgiven."""
     if not info:
         return None
     period = info.get("period") or "最新财报"
-    net = info.get("net")
-    yoy = info.get("yoy")
-    q_net = info.get("q_net")
-    q_yoy = info.get("q_yoy")
+    net = info.get("adj_net") if info.get("adj_net") is not None else info.get("net")
+    yoy = info.get("adj_yoy") if info.get("adj_yoy") is not None else info.get("yoy")
+    q_net = info.get("adj_q_net") if info.get("adj_q_net") is not None else info.get("q_net")
+    q_yoy = info.get("adj_q_yoy") if info.get("adj_q_yoy") is not None else info.get("q_yoy")
     if net is not None and net < 0:
         detail = f"{period}归母净利亏损 {net:+.2f} 亿" + (f"（同比 {yoy:+.1f}%）" if yoy is not None else "")
         return dict(kind="业绩亏损", day=period, detail=detail, source="财报")
@@ -620,7 +717,7 @@ def fetch_earnings_risks(codes, today):
     codes = sorted(set(codes))
     if not codes:
         return {}
-    cache_path = ROOT / f"fina_{today.strftime('%Y%m%d')}.json"
+    cache_path = ROOT / f"fina_v2_{today.strftime('%Y%m%d')}.json"
     cached = {}
     if cache_path.exists():
         try:

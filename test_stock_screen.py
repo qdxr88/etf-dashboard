@@ -182,7 +182,7 @@ class StockScreenTest(unittest.TestCase):
         self.assertIsNone(row["overhead_zone"])
 
     def test_monthly_limit_boundary_and_short_history(self):
-        for closes, excluded in [([100]*20+[135], True), ([100]*20+[134.99], False),
+        for closes, excluded in [([100]*20+[120], True), ([100]*20+[119.99], False),
                                  ([100]*19+[140], False)]:
             row = screen(closes)
             row["patterns"] = ["金叉起步"]
@@ -610,6 +610,18 @@ class StockScreenTest(unittest.TestCase):
         self.assertEqual(stock_risks.evaluate_earnings(dict(period="2026三季报", net=12.88, yoy=-39.5))["kind"], "业绩大降")
         self.assertEqual(stock_risks.evaluate_earnings(dict(period="2026三季报", net=2.0, yoy=-15.0, q_net=0.5, q_yoy=-47.5))["kind"], "单季业绩大降")
         self.assertIsNone(stock_risks.evaluate_earnings(dict(period="2026三季报", net=5.0, yoy=12.0, q_net=1.8, q_yoy=8.0)))
+        # Forgive losses/drops caused by FX exchange loss or fair-value change loss (adjusted profit/YoY healthy)
+        self.assertIsNone(stock_risks.evaluate_earnings(dict(
+            period="2026三季报", net=6.13, yoy=-56.37, q_net=0.11, q_yoy=-98.08,
+            adj_net=12.53, adj_yoy=-19.77, adj_q_net=4.4, adj_q_yoy=-32.6,
+            fx_loss=7.53, q_fv_loss=3.1,
+        )))
+        # Still reject if core earnings remain negative even after adding back fair-value loss
+        self.assertEqual(stock_risks.evaluate_earnings(dict(
+            period="2026三季报", net=18.56, yoy=17.8, q_net=-8.46, q_yoy=-153.65,
+            adj_net=18.79, adj_yoy=16.69, adj_q_net=-1.68, adj_q_yoy=-110.59,
+            q_fv_loss=7.97,
+        ))["kind"], "业绩转亏")
 
     def test_low_position_shrinking_volume_harami(self):
         # 25 sessions: mostly around 14-15 (high), then down to ~13 with shrinking bearish inside bar

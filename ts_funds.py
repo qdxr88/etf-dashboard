@@ -130,6 +130,7 @@ def minute(code,day):
 OVEREXTEND_RET3 = 15.0
 OVEREXTEND_WEEK = 20.0
 OVEREXTEND_GAIN10 = 28.0
+OVEREXTEND_GAIN20 = 20.0
 OVEREXTEND_BIAS20 = 18.0
 
 
@@ -150,6 +151,7 @@ def assess(r):
     ret3=r.get('ret3')
     week=r.get('week') if r.get('week') is not None else r.get('ret5')
     gain10=r.get('gain') if r.get('gain') is not None else r.get('ret10')
+    gain20=r.get('gain20')
     bias20=r.get('bias20')
     if ret3 is not None and ret3>=OVEREXTEND_RET3:
         over.append(f'3日涨{ret3:.1f}%透支')
@@ -157,6 +159,8 @@ def assess(r):
         over.append(f'周涨{week:.1f}%透支')
     if gain10 is not None and gain10>=OVEREXTEND_GAIN10:
         over.append(f'两周涨{gain10:.1f}%透支')
+    if gain20 is not None and gain20>=OVEREXTEND_GAIN20 - 1e-10:
+        over.append(f'月涨{gain20:.1f}%透支')
     if bias20 is not None and bias20>=OVEREXTEND_BIAS20:
         over.append(f'偏离MA20 +{bias20:.1f}%透支')
     if ret1 is not None and week is not None and ret1>=9.5 and week>=12.0 and not over:
