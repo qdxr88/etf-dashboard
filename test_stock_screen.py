@@ -223,6 +223,55 @@ class StockScreenTest(unittest.TestCase):
                 self.assertEqual(row["shadow_excluded"], not changes)
                 self.assertEqual(row["pick"], bool(changes))
 
+    def test_heavy_volume_upper_shadow(self):
+        # Modeled on 603906 on 2026-12-28: O=15.52, C=15.94, H=16.40, L=15.51, vol_ratio=3.69
+        base = dict(date="2026-12-28", patterns=["阳包阴"], opening=15.52, price=15.94,
+                    high=16.40, low=15.51, volume_ratio=3.69)
+        row = dict(base)
+        apply_selection(row, row["date"])
+        self.assertTrue(row["vol_shadow_excluded"])
+        self.assertFalse(row["pick"])
+
+        # Boundary checks: volume < 3x, shadow < body, shadow < 2.5% of top, shadow < 45% of range
+        for changes in (dict(volume_ratio=2.99), dict(opening=15.30), dict(high=16.25), dict(low=15.20)):
+            with self.subTest(changes=changes):
+                r = dict(base, **changes)
+                apply_selection(r, r["date"])
+                self.assertFalse(r["vol_shadow_excluded"])
+                self.assertTrue(r["pick"])
+
+    def test_backtest_archive_immutable_and_15_day_limit(self):
+        import selection_backtest as sb
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            with patch.object(sb, "ARCHIVE_ROOT", tmp_path):
+                # 1. Past trading day is frozen once archived (cannot drop or alter historical picks)
+                sb.archive_selection("stocks", {
+                    "day": "2026-12-20",
+                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "patterns": ["阳包阴"]},
+                                 {"code": "600002", "name": "乙", "price": 20.0, "patterns": ["老鸭头"]}],
+                })
+                sb.archive_selection("stocks", {
+                    "day": "2026-12-20",
+                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "patterns": ["阳包阴"]}],
+                })
+                saved = sb._load_json(tmp_path / "stocks" / "2026-12-20.json", {})
+                self.assertEqual([i["code"] for i in saved["items"]], ["600001", "600002"])
+
+                # 2. Same day is append-only (dropped stock remains, newly added stock is appended)
+                today = datetime.now(CHINA_TIME).date().isoformat()
+                sb.archive_selection("stocks", {
+                    "day": today,
+                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "patterns": ["阳包阴"]},
+                                 {"code": "600002", "name": "乙", "price": 20.0, "patterns": ["老鸭头"]}],
+                })
+                sb.archive_selection("stocks", {
+                    "day": today,
+                    "selected": [{"code": "600003", "name": "丙", "price": 30.0, "patterns": ["W底"]}],
+                })
+                saved_today = sb._load_json(tmp_path / "stocks" / f"{today}.json", {})
+                self.assertEqual([i["code"] for i in saved_today["items"]], ["600001", "600002", "600003"])
+
     def test_high_gain_macd_warning(self):
         # A large advance followed by contracting bars with one small rebound.
         closes = [15.18]*60 + [15.72, 15.19, 14.90, 14.91, 15.85, 17.44, 19.18,

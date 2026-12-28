@@ -13,8 +13,9 @@ import requests
 
 import stock_risks
 import sxfeed
+import ts_funds
 from etf_analysis import CHINA_TIME, tencent_daily
-from stock_patterns import should_retain_watch, watch_pool_limit
+from stock_patterns import VOL_PRICE_HEALTHY, should_retain_watch, watch_pool_limit
 from stock_screen import (
     apply_selection,
     check_turnover,
@@ -22,6 +23,7 @@ from stock_screen import (
     load_profiles,
     market_caps,
     niuniugu_daily,
+    pool_broken,
     positive_daily_values,
     profile_lock,
     public_industries,
@@ -149,13 +151,17 @@ def latest_trading_day():
     raise RuntimeError("无法获取最新交易日期")
 
 
-def make_kline15(bars, volume):
+def make_kline(bars, volume, count=60):
     return [
         [b[0], round(float(b[1]), 2), round(float(b[2]), 2),
          round(float(b[3]), 2), round(float(b[4]), 2),
          round(float(volume.get(b[0]) or 0), 1)]
-        for b in bars[-15:]
+        for b in bars[-count:]
     ]
+
+
+def make_kline15(bars, volume):
+    return make_kline(bars, volume, 15)
 
 
 def evaluate_bars(code, name, bars, volume, day_str, *, include_watch=False):
@@ -167,18 +173,20 @@ def evaluate_bars(code, name, bars, volume, day_str, *, include_watch=False):
     apply_selection(row, day_str)
     if not row["pick"] and not include_watch:
         return None
-    row["kline15"] = make_kline15(bars, volume)
+    row["kline60"] = make_kline(bars, volume, 60)
+    row["kline15"] = row["kline60"][-15:]
     return row
 
 
 def detect_duckhead(bars, volume):
-    """Check if bars match the unified 老鸭头 pattern and return summary + kline15."""
+    """Check if bars match the unified 老鸭头 pattern and return summary + kline60/kline15."""
     if not bars or len(bars) < 60:
         return None
     row = signals(bars, volume, "000001")
     if "老鸭头" not in row["patterns"]:
         return None
-    row["kline15"] = make_kline15(bars, volume)
+    row["kline60"] = make_kline(bars, volume, 60)
+    row["kline15"] = row["kline60"][-15:]
     return row
 
 
@@ -280,18 +288,29 @@ def _sxdata_valid(day):
 
 
 def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
-                         preloaded_meta=None, existing_pool=None, watch_candidates=None):
-    """Apply unified cap, turnover, major-risk filters and merge retained watch-pool stocks."""
+                         preloaded_meta=None, existing_pool=None, watch_candidates=None,
+                         previous_rows=None):
+    """Apply unified cap, chip, turnover, major-risk filters and merge retained watch-pool stocks."""
     day_str = str(day)
     preloaded_meta = preloaded_meta or {}
     existing_pool = existing_pool or {}
     watch_candidates = watch_candidates or []
+    previous_rows = previous_rows or {}
     all_to_check = [*candidates, *watch_candidates]
-    if not all_to_check:
+    if not all_to_check and not existing_pool:
         return [], 0, 0
 
-    # 1. Market cap & float cap filter (50B <= float_cap, 50B <= cap < 3000B)
-    _set_progress(f"正在核查 {len(all_to_check)} 只候选股的市值条件…", total, total, len(candidates))
+    # 0. Load chip distribution (cyq_perf) for chip_clear & chip_excluded
+    cyq_map, cyq_day = {}, ""
+    try:
+        cyq_map, cyq_day = ts_funds.fetch_cyq_perf(day_str)
+    except Exception:
+        pass
+    if not cyq_map:
+        cyq_map, cyq_day = ts_funds.load_cached_cyq_perf()
+
+    # 1. Market cap, float cap, and chip filter (50B <= float_cap, 50B <= cap < 3000B, no heavy trapped chips)
+    _set_progress(f"正在核查 {len(all_to_check)} 只候选股的市值与筹码条件…", total, total, len(candidates))
     missing_caps = [r["code"] for r in all_to_check if r["code"] not in preloaded_meta]
     caps = market_caps(day_str, dict.fromkeys(missing_caps)) if missing_caps else {}
     cap_kept = []
@@ -307,6 +326,7 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             info = caps.get(code, {})
             row["cap"] = info.get("cap")
             row["float_cap"] = info.get("float_cap")
+        ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
         apply_selection(row, day_str)
         if row["pick"]:
             cap_kept.append(row)
@@ -325,6 +345,7 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             info = caps.get(code, {})
             row["cap"] = info.get("cap")
             row["float_cap"] = info.get("float_cap")
+        ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
         watch_kept.append(row)
 
     # 2. Turnover spike exclusion (only for candidates with prior_week >= 10%)
@@ -358,6 +379,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             code = row["code"]
             if code in existing_pool:
                 info = existing_pool[code]
+                if pool_broken(info, bars_by_code.get(code, []), row.get("price")):
+                    continue
                 row["entry_day"] = info.get("entry_day") or day_str
                 row["entry_price"] = info.get("entry_price") or row.get("price")
                 row["entry_patterns"] = list(dict.fromkeys([*(info.get("entry_patterns") or []), *(row.get("patterns") or [])]))
@@ -378,8 +401,9 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
         else:
             risk_excluded += 1
 
-    # Retain eligible watch-pool stocks that did not re-trigger today
+    # Retain eligible watch-pool stocks that did not re-trigger today (same exit rules as stock_screen)
     selected_codes = {r["code"] for r in selected}
+    reviewed_codes = {r["code"] for r in all_to_check}
     for row in watch_kept:
         code = row["code"]
         if code in selected_codes:
@@ -390,8 +414,9 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
         apply_selection(probe, day_str)
         row["excluded"] = probe.get("excluded", False)
         row["risk_excluded"] = probe.get("risk_excluded", False)
+        row["chip_excluded"] = probe.get("chip_excluded", False)
         keep, w_days, w_lim, w_gain = should_retain_watch(row, info, bars_by_code.get(code))
-        if not keep:
+        if not keep or row["excluded"] or pool_broken(info, bars_by_code.get(code, []), row.get("price")):
             continue
         row.update(
             retained=True,
@@ -404,6 +429,12 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             watch_gain=w_gain,
         )
         selected.append(row)
+        selected_codes.add(code)
+
+    # Suspensions or missing bars are not technical exits: keep previous row marked stale.
+    for code in sorted(existing_pool):
+        if code not in reviewed_codes and code not in selected_codes and code in previous_rows:
+            selected.append(dict(previous_rows[code], stale=True, retained=True, watch_only=True))
 
     # 4. Enrich industry for surviving selected stocks
     need_ind = [r["code"] for r in selected if not r.get("industry")]
@@ -419,6 +450,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
 
     selected.sort(key=lambda r: (
         bool(r.get("watch_only")),
+        VOL_PRICE_HEALTHY not in (r.get("patterns") or []),
+        not bool(r.get("chip_clear")),
         -len(r.get("patterns") or []),
         r.get("percentile") if r.get("percentile") is not None else 100,
         r["code"],
@@ -535,9 +568,16 @@ def _build_sxdata(day, start):
             _set_progress(f"正在匹配全形态条件 {idx}/{total_stocks}（初筛命中 {len(candidates)} 只）",
                           idx, total_stocks, len(candidates))
 
+    previous_rows = {}
+    if REPORT.exists():
+        try:
+            previous_rows = {r["code"]: r for r in json.loads(REPORT.read_text(encoding="utf8")).get("rows", []) if r.get("code")}
+        except (ValueError, OSError):
+            previous_rows = {}
     selected, cap_ex, risk_ex = _finalize_candidates(
         candidates, bars_by_code, pd.Timestamp(latest_iso).date(), total_stocks, scanned, True,
         meta_by_code, existing_pool=existing_pool, watch_candidates=watch_candidates,
+        previous_rows=previous_rows,
     )
     return latest_iso, total_stocks, scanned, selected, cap_ex, risk_ex, True
 
@@ -611,9 +651,16 @@ def build(overwrite=True):
         with ThreadPoolExecutor(12) as pool:
             list(pool.map(process, universe))
 
+        previous_rows = {}
+        if REPORT.exists():
+            try:
+                previous_rows = {r["code"]: r for r in json.loads(REPORT.read_text(encoding="utf8")).get("rows", []) if r.get("code")}
+            except (ValueError, OSError):
+                previous_rows = {}
         selected, cap_ex, risk_ex = _finalize_candidates(
             candidates, bars_by_code, day, total, scanned, False,
             existing_pool=existing_pool, watch_candidates=watch_candidates,
+            previous_rows=previous_rows,
         )
         day_str = str(day)
 
@@ -659,6 +706,16 @@ def snapshot(force=False):
     report = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
     if report.get("rows"):
         report["rows"] = [r for r in report["rows"] if not is_st(r.get("name"))]
+        for r in report["rows"]:
+            if not r.get("kline60"):
+                p = BARS_DIR / (r["code"] + ".json")
+                if p.exists():
+                    try:
+                        d = json.loads(p.read_bytes())
+                        if d.get("adjusted"):
+                            r["kline60"] = make_kline(d["adjusted"], d.get("volume") or {}, 60)
+                    except (OSError, ValueError):
+                        pass
     codes = dict.fromkeys(r["code"] for r in report.get("rows", []))
     profiles = load_profiles()
     report["profiles"] = {c: profiles[c] for c in codes if c in profiles}

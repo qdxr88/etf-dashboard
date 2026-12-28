@@ -381,6 +381,19 @@ def high_upper_shadow(row):
                 shadow >= max(.04 * top, 2 * body, .5 * (high - low)) - 1e-10)
 
 
+def heavy_vol_shadow(row):
+    """Huge volume (>= 3x 5-day average) with a prominent upper shadow regardless of prior gain."""
+    if (row.get("volume_ratio") or 0) < 3 - 1e-10:
+        return False
+    high, low, opening, price = row.get("high"), row.get("low"), row.get("opening"), row.get("price")
+    if None in (high, low, opening, price) or high <= low:
+        return False
+    top = max(opening, price)
+    body = abs(opening - price)
+    shadow = high - top
+    return bool(shadow >= max(.025 * top, body, .45 * (high - low)) - 1e-10)
+
+
 def apply_selection(row, day):
     if row.get("date") != day:
         row["patterns"] = []
@@ -392,6 +405,7 @@ def apply_selection(row, day):
     row["macd_excluded"] = bool(row["patterns"] and row.get("gain20", 0) >= 30 - 1e-10
                                 and (row.get("macd_contraction") or 0) >= 50 - 1e-10)
     row["shadow_excluded"] = bool(row["patterns"] and high_upper_shadow(row))
+    row["vol_shadow_excluded"] = bool(row["patterns"] and heavy_vol_shadow(row))
     row["month_excluded"] = bool(row["patterns"] and row.get("gain20", 0) >= MONTH_GAIN_LIMIT - 1e-10)
     row["overhead_excluded"] = bool(row["patterns"] and row.get("overhead_zone")
                                     and (row.get("volume_ratio") or 0) >= 3)
@@ -409,11 +423,12 @@ def apply_selection(row, day):
     row["st_excluded"] = bool(row["patterns"] and "ST" in str(row.get("name", "")).upper())
     row["risk_excluded"] = bool(row["patterns"] and (row.get("risks") or row["st_excluded"]))
     row["excluded"] = (row["volume_excluded"] or row["turnover_excluded"]
-                       or row["macd_excluded"] or row["shadow_excluded"] or row["month_excluded"]
-                       or row["overhead_excluded"] or row["special_high_excluded"]
-                       or row["double_top_excluded"] or row["extended_excluded"]
-                       or row["percentile_excluded"] or row["chip_excluded"]
-                       or row["float_cap_excluded"] or row["cap_excluded"] or row["risk_excluded"])
+                       or row["macd_excluded"] or row["shadow_excluded"] or row["vol_shadow_excluded"]
+                       or row["month_excluded"] or row["overhead_excluded"]
+                       or row["special_high_excluded"] or row["double_top_excluded"]
+                       or row["extended_excluded"] or row["percentile_excluded"]
+                       or row["chip_excluded"] or row["float_cap_excluded"]
+                       or row["cap_excluded"] or row["risk_excluded"])
     row["pick"] = bool(row["patterns"]) and not row["excluded"]
     row["bottom_alert"] = row["pick"] and BOTTOM_START in row["patterns"]
 
@@ -871,9 +886,62 @@ def refresh_due(report, now):
     return max(report.get("updated") or "", report.get("restored_at") or "") < slot
 
 
+def make_kline60(bars, volume=None):
+    volume = volume or {}
+    out = []
+    for b in bars[-60:]:
+        vol = b[5] if len(b) > 5 else volume.get(b[0], 0)
+        out.append([
+            str(b[0]), round(float(b[1]), 2), round(float(b[2]), 2),
+            round(float(b[3]), 2), round(float(b[4]), 2), round(float(vol or 0), 1),
+        ])
+    return out
+
+
+def _attach_kline60(selected, day_str=""):
+    """Ensure every selected stock has its latest 60-day K-line bars for hover chart."""
+    if not selected:
+        return
+    ts_hist = ROOT / ".sx-cache" / "tushare_funds" / "history"
+    duck_bars = ROOT / ".sx-cache" / "duckhead" / "bars"
+    stock_dirs = [p for p in (CACHE / day_str / "tencent", CACHE / day_str / "sxdata") if p.exists()] if day_str else []
+    for row in selected:
+        if row.get("kline60") and len(row["kline60"]) >= 60:
+            continue
+        code = row.get("code")
+        if not code:
+            continue
+        # 1) Try Tushare funds history (list of [date, o, c, h, l, vol])
+        p = ts_hist / f"{code}.json"
+        if p.exists():
+            try:
+                raw = json.loads(p.read_bytes())
+                if isinstance(raw, list) and raw:
+                    row["kline60"] = make_kline60(raw)
+                    continue
+                if isinstance(raw, dict) and raw.get("adjusted"):
+                    row["kline60"] = make_kline60(raw["adjusted"], raw.get("volume"))
+                    continue
+            except (OSError, ValueError, TypeError):
+                pass
+        # 2) Try stock_screen or duckhead daily cache
+        for folder in (*stock_dirs, duck_bars):
+            fp = folder / f"{code}.json"
+            if fp.exists():
+                try:
+                    data = json.loads(fp.read_bytes())
+                    if data.get("adjusted"):
+                        row["kline60"] = make_kline60(data["adjusted"], data.get("volume"))
+                        break
+                except (OSError, ValueError, TypeError):
+                    pass
+
+
 def snapshot(force=False):
     global profile_attempt
     report = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
+    if report.get("selected"):
+        _attach_kline60(report["selected"], report.get("day", ""))
     # Hydrate cached Tushare cyq_perf onto selected rows if report predates chip integration
     if report.get("selected") and any(r.get("winner_rate") is None for r in report["selected"]):
         try:

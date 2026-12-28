@@ -25,8 +25,15 @@
 #duckhead-view :is(td,th):first-child{min-width:clamp(98px,10vw,150px)}
 #duckhead-view th button{white-space:normal;text-wrap:balance;text-align:left;min-width:4em}
 #duckhead-view td{font-variant-numeric:tabular-nums}
-#duckhead-view tbody tr{cursor:pointer}
 #duckhead-view tbody tr:hover td{background:#182e39}
+#duckhead-view td.kline-hover{cursor:help}
+#duckhead-view td.kline-hover:hover{color:var(--accent)}
+#duck-chip-popover{position:fixed;z-index:42;pointer-events:none;width:min(360px,calc(100vw - 20px));padding:14px 16px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12.5px;line-height:1.6}
+#duck-chip-popover .cp-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+#duck-chip-popover .cp-head b{color:var(--accent);font-size:14px}
+#duck-chip-popover .cp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin-top:8px;font-variant-numeric:tabular-nums}
+#duck-chip-popover .cp-grid span{color:var(--muted)}
+#duck-chip-popover .cp-zone{margin-top:8px;padding:7px 10px;border-radius:7px;background:#192832;border:1px solid #2c4352}
 #duckhead-view .good{color:var(--accent)}
 #duckhead-view .risk{color:#ff8888}
 #duckhead-view .matches{white-space:normal;min-width:10em;max-width:24em;line-height:1.7}
@@ -46,7 +53,7 @@
 #duck-export{border-radius:0 7px 7px 0;background:#123232;border-color:#36776e;color:var(--accent);font-weight:600}
 #duck-export:hover:not(:disabled){background:#1b4947}
 #duck-export:disabled{opacity:.5;cursor:default}
-#duck-kline-tip{position:fixed;z-index:40;pointer-events:none;width:400px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000a;font-size:12px}
+#duck-kline-tip{position:fixed;z-index:43;pointer-events:none;width:560px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000a;font-size:12px}
 #duck-kline-tip .kt-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
 #duck-kline-tip .kt-head b{color:var(--accent);font-size:14px}
 #duck-kline-tip .kt-head span{color:var(--muted)}
@@ -55,7 +62,7 @@
 @media(max-width:760px){#duck-update{margin-top:12px}#duckhead-view .toolbar{padding:10px}#duck-search{flex:1 1 160px;min-width:0}}
 </style>
 <header>
-<div><h1>纯体态选妃</h1><p>全 A 股近 2 年日线独立扫描 · 与「钱+体态选妃」一致的形态与排雷规则 · 悬停行查看近 15 日 K 线</p></div>
+<div><h1>纯体态选妃</h1><p>全 A 股近 2 年日线独立扫描 · 悬停股票列看近 60 日 K 线，悬停筹码列看筹码结构图</p></div>
 <button type="button" id="duck-update">手动刷新全 A 股</button>
 </header>
 <p id="duck-meta" role="status"></p>
@@ -70,6 +77,13 @@
 <div class="sheet">
 <div class="toolbar">
 <span id="duck-badge">入选 0</span>
+<select id="duck-state-filter" aria-label="按筹码与量价状态筛选">
+<option value="">全部状态</option>
+<option value="volchip">量价健康 + 筹码清晰</option>
+<option value="chipclear">筹码清晰（远离套牢）</option>
+<option value="fresh">今日新触发</option>
+<option value="watch">留池观察</option>
+</select>
 <select id="duck-pattern-filter" aria-label="按命中条件筛选"><option value="">全部条件</option></select>
 <input id="duck-search" type="search" aria-label="搜索股票" placeholder="名称、代码、行业或条件">
 <span class="muted" id="duck-total" aria-live="polite"></span>
@@ -83,13 +97,14 @@
 <figure><figcaption>总市值分布<span>亿元 · 按股票只数</span></figcaption><div class="stock-plot" id="duck-cap-plot"></div></figure>
 </div>
 <div id="duck-industry-tip" role="tooltip" hidden></div>
-<p class="chart-note">全市场筛选已自动排除历史高位（分位 ≥ 80%）、流通/总市值 &lt; 50 亿、总市值 ≥ 3000 亿、ST / *ST 及重大利空标的。</p>
+<p class="chart-note">全市场筛选已自动排除历史高位（分位 ≥ 80%）、靠近上方套牢盘、流通/总市值 &lt; 50 亿、总市值 ≥ 3000 亿、ST / *ST 及重大利空标的，并优先置顶「量价健康」且「筹码清晰」标的。</p>
 <div class="table-wrap" tabindex="0" aria-label="纯体态条件匹配结果">
 <table aria-label="纯体态选妃结果"><thead><tr></tr></thead><tbody></tbody></table>
 <p id="duck-empty" class="muted" hidden style="padding:26px;text-align:center"></p>
 </div>
 </div>
 <div id="duck-kline-tip" role="tooltip" hidden></div>
+<div id="duck-chip-popover" role="tooltip" aria-label="筹码分布结构图" hidden></div>
 <details><summary>条件筛选规则与数据说明</summary>
 <p><b>数据独立存储</b>　全量下载沪深北非 ST / 退市 A 股近 2 年复权日线，缓存与结果单独保存在 <code>.sx-cache/duckhead/</code>，与「钱+体态选妃」页互不冲突。每次点击「手动刷新全 A 股」会拉取最新数据覆盖旧结果。</p>
 <p><b>统一形态、N字前两笔与留池观察规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部 12 项排除规则：包括<b>N字前两笔</b>（近 2–10 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 1%–15% 不破实体半位/开盘价/20日线；若叠加 KDJ 超卖/十字星/锤头线/BIAS&lt;-5 则标记<b>N字止跌确认</b>）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：入选标的自动进入独立观察池（<code>.sx-cache/duckhead/pool.json</code>），普通形态留池观察 <b>5 个交易日</b>，N 字及缩量蓄势类形态留池观察 <b>10 个交易日</b>；期间若触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则自动移出。</p>
@@ -100,17 +115,19 @@
   const panel = document.getElementById('duckhead-view');
   const find = selector => panel.querySelector(selector);
   const update = find('#duck-update'), meta = find('#duck-meta'), search = find('#duck-search');
+  const stateFilter = find('#duck-state-filter');
   const patternFilter = find('#duck-pattern-filter'), badge = find('#duck-badge');
   const exportBtn = find('#duck-export'), exportFmt = find('#duck-format');
   const progressWrap = find('#duck-progress-wrap'), progressText = find('#duck-progress-text');
   const progressPct = find('#duck-progress-pct'), progressFill = find('#duck-progress-fill');
-  const klineTip = find('#duck-kline-tip'), indTip = find('#duck-industry-tip');
+  const klineTip = find('#duck-kline-tip'), indTip = find('#duck-industry-tip'), chipPop = find('#duck-chip-popover');
   const bottomBox = find('#duck-bottom-alert'), bottomBtn = find('#duck-show-bottom');
 
   const money = n => n.toFixed(2), pct = n => n.toFixed(2) + '%', yes = b => b ? '是' : '否';
   const columns = [
     ['name', '股票'],
     ['patterns', '命中条件', v => (v || []).join(' · ') || '—'],
+    ['winner_rate', '筹码位置'],
     ['industry', '行业'],
     ['cap', '总市值 / 亿', money],
     ['float_cap', '流通市值 / 亿', money],
@@ -156,7 +173,7 @@
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
 
-  const hideTips = () => { klineTip.hidden = true; indTip.hidden = true; };
+  const hideTips = () => { klineTip.hidden = true; indTip.hidden = true; chipPop.hidden = true; };
   window.addEventListener('scroll', hideTips, true);
   window.addEventListener('resize', hideTips);
   window.addEventListener('hashchange', hideTips);
@@ -276,15 +293,15 @@
   }
 
   function renderKlineSvg(row) {
-    const bars = row.kline15 || [];
+    const bars = row.kline60 || row.kline30 || row.kline15 || [];
     if (!bars.length) return '';
-    const W = 372, H = 188, padL = 44, padR = 10, padT = 12, kH = 114, vTop = 136, vH = 38;
+    const W = 532, H = 210, padL = 46, padR = 10, padT = 12, kH = 128, vTop = 150, vH = 42;
     const highs = bars.map(b => b[3]), lows = bars.map(b => b[4]), vols = bars.map(b => b[5] || 0);
     const maxP = Math.max(...highs), minP = Math.min(...lows);
     const spanP = maxP - minP || 1;
     const maxV = Math.max(...vols, 1);
     const step = (W - padL - padR) / bars.length;
-    const bw = Math.max(4, Math.min(14, step * 0.62));
+    const bw = Math.max(2.5, Math.min(8, step * 0.68));
     const yP = p => padT + (maxP - p) / spanP * kH;
     const parts = [];
     for (const [val, y] of [[maxP, padT], [(maxP + minP) / 2, padT + kH / 2], [minP, padT + kH]]) {
@@ -298,19 +315,20 @@
       const color = up ? '#ff6b6b' : '#3dd9c0';
       const yH = yP(h), yL = yP(l), yO = yP(o), yC = yP(c);
       const top = Math.min(yO, yC), bh = Math.max(1.5, Math.abs(yO - yC));
-      parts.push(`<line x1="${cx.toFixed(1)}" y1="${yH.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yL.toFixed(1)}" stroke="${color}" stroke-width="1.2"/>`);
-      parts.push(`<rect x="${(cx - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="${up ? '#112029' : color}" stroke="${color}" stroke-width="1.2"/>`);
+      parts.push(`<line x1="${cx.toFixed(1)}" y1="${yH.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yL.toFixed(1)}" stroke="${color}" stroke-width="1"/>`);
+      parts.push(`<rect x="${(cx - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="${up ? '#112029' : color}" stroke="${color}" stroke-width="1"/>`);
       const vh = Math.max(1, (vol || 0) / maxV * vH);
       parts.push(`<rect x="${(cx - bw / 2).toFixed(1)}" y="${(vTop + vH - vh).toFixed(1)}" width="${bw.toFixed(1)}" height="${vh.toFixed(1)}" fill="${color}" fill-opacity="0.7"/>`);
     });
-    const firstDay = bars[0][0].slice(5), lastDay = bars[bars.length - 1][0].slice(5);
+    const firstDay = bars[0][0].slice(5), midDay = bars[Math.floor(bars.length / 2)][0].slice(5), lastDay = bars[bars.length - 1][0].slice(5);
     parts.push(`<text x="${padL}" y="${H - 2}" fill="#8ca3b0" font-size="10">${firstDay}</text>`);
+    parts.push(`<text x="${((padL + W - padR) / 2).toFixed(1)}" y="${H - 2}" text-anchor="middle" fill="#8ca3b0" font-size="10">${midDay}</text>`);
     parts.push(`<text x="${W - padR}" y="${H - 2}" text-anchor="end" fill="#8ca3b0" font-size="10">${lastDay}</text>`);
     return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
   }
 
   function positionKlineTip(x, y) {
-    const w = klineTip.offsetWidth || 400, h = klineTip.offsetHeight || 240;
+    const w = klineTip.offsetWidth || 560, h = klineTip.offsetHeight || 266;
     const left = Math.max(10, x + w + 24 < innerWidth ? x + 16 : x - w - 16);
     const top = Math.max(10, Math.min(y - 20, innerHeight - h - 10));
     klineTip.style.left = left + 'px';
@@ -318,14 +336,121 @@
   }
 
   function showKlineTip(row, x, y) {
-    if (!row.kline15?.length) return;
-    const head = `<div class="kt-head"><b>${row.name} (${row.code})</b><span>近 15 日 K 线</span></div>`;
+    const bars = row.kline60 || row.kline30 || row.kline15;
+    if (!bars?.length) return;
+    chipPop.hidden = true;
+    const head = `<div class="kt-head"><b>${row.name} (${row.code})</b><span>近 ${bars.length} 日 K 线</span></div>`;
     const pos = row.percentile != null ? '历史位置 ' + pct(row.percentile) : '';
     const pats = (row.patterns || []).slice(0, 3).join(' · ');
     const foot = `<div class="kt-foot"><span>${pats}</span><span>${pos}</span></div>`;
     klineTip.innerHTML = head + renderKlineSvg(row) + foot;
     klineTip.hidden = false;
     positionKlineTip(x, y);
+  }
+
+  function showChipPopover(r, anchor) {
+    klineTip.hidden = true;
+    const rect = anchor.getBoundingClientRect();
+    if (r.winner_rate == null) {
+      chipPop.innerHTML = `<div class="cp-head"><b>${r.name} · ${r.code}</b></div><div class="muted">暂无该股的 Tushare 筹码分布记录（可能为次新股或尚未刷新）。</div>`;
+    } else {
+      const p = r.price || 0;
+      const c5 = r.chip_c5, c15 = r.chip_c15, c50 = r.chip_c50, c85 = r.chip_cost85, c95 = r.chip_c95, avg = r.chip_cost;
+      const ptsRaw = [[c5, 5], [c15, 15], [c50, 50], [c85, 85], [c95, 95]].filter(([v]) => v != null && v > 0);
+      const minCore = Math.min(...ptsRaw.map(x => x[0]), p || Infinity);
+      const maxCore = Math.max(...ptsRaw.map(x => x[0]), p || 0);
+      const coreSpan = Math.max(maxCore - minCore, (p || 1) * 0.04);
+      const yMin = Math.max(0.01, minCore - coreSpan * 0.14);
+      const yMax = maxCore + coreSpan * 0.14;
+      const ySpan = Math.max(yMax - yMin, 0.01);
+      const knots = [[yMin, 0], ...ptsRaw, [yMax, 100]];
+      if (p > yMin && p < yMax) knots.push([p, r.winner_rate]);
+      knots.sort((a, b) => a[0] - b[0]);
+      const mono = [];
+      for (const [x, y] of knots) {
+        if (mono.length && Math.abs(x - mono[mono.length - 1][0]) < 1e-6) {
+          mono[mono.length - 1][1] = Math.max(mono[mono.length - 1][1], y);
+        } else {
+          mono.push([x, Math.max(mono.length ? mono[mono.length - 1][1] : 0, y)]);
+        }
+      }
+      const cdf = x => {
+        if (x <= mono[0][0]) return 0;
+        if (x >= mono[mono.length - 1][0]) return 100;
+        for (let i = 1; i < mono.length; i++) {
+          if (x <= mono[i][0]) {
+            const [x0, y0] = mono[i - 1], [x1, y1] = mono[i];
+            return y0 + (y1 - y0) * ((x - x0) / Math.max(x1 - x0, 1e-6));
+          }
+        }
+        return 100;
+      };
+      const W = 328, H = 196, padT = 14, padB = 14, axisX = 54, barMaxW = 186;
+      const plotH = H - padT - padB;
+      const toY = v => padT + (1 - (v - yMin) / ySpan) * plotH;
+      const bins = 28, step = ySpan / bins, rawMass = [];
+      for (let i = 0; i < bins; i++) {
+        const bLo = yMin + i * step, bHi = bLo + step;
+        rawMass.push({ mid: (bLo + bHi) / 2, mass: Math.max(0, cdf(bHi) - cdf(bLo)) });
+      }
+      const smooth = rawMass.map((b, i) => ({
+        mid: b.mid,
+        mass: rawMass[Math.max(0, i - 1)].mass * 0.22 + b.mass * 0.56 + rawMass[Math.min(bins - 1, i + 1)].mass * 0.22
+      }));
+      const maxMass = Math.max(1e-6, ...smooth.map(b => b.mass));
+      const barH = Math.max(3, plotH / bins - 1.4);
+      let barsSvg = '';
+      for (const b of smooth) {
+        const bw = Math.max(2, (b.mass / maxMass) * barMaxW);
+        const y = toY(b.mid) - barH / 2;
+        const isTrapped = b.mid > p;
+        barsSvg += `<rect x="${axisX}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${barH.toFixed(1)}" rx="2" fill="${isTrapped ? '#ff9694' : '#5bd6bf'}" fill-opacity="${isTrapped ? '0.82' : '0.78'}"/>`;
+      }
+      let ticksSvg = `<line x1="${axisX}" y1="${padT}" x2="${axisX}" y2="${H - padB}" stroke="#2f4552" stroke-width="1"/>`;
+      for (let t = 0; t <= 4; t++) {
+        const val = yMax - (ySpan * t / 4), ty = toY(val);
+        ticksSvg += `<line x1="${axisX - 3}" y1="${ty.toFixed(1)}" x2="${W - 8}" y2="${ty.toFixed(1)}" stroke="#1e313d" stroke-width="0.7" stroke-dasharray="2,3"/>`;
+        ticksSvg += `<text x="${axisX - 6}" y="${(ty + 3.5).toFixed(1)}" text-anchor="end" fill="#8fa5b3" font-size="10">${money(val)}</text>`;
+      }
+      let linesSvg = '';
+      const py = toY(p);
+      if (avg && avg >= yMin && avg <= yMax) {
+        const ay = toY(avg);
+        const labelOffset = Math.abs(ay - py) < 13 ? (ay < py ? -8 : 11) : 3.5;
+        linesSvg += `<line x1="${axisX}" y1="${ay.toFixed(1)}" x2="${W - 6}" y2="${ay.toFixed(1)}" stroke="#c2dce8" stroke-width="1" stroke-dasharray="4,3"/>`;
+        linesSvg += `<text x="${W - 6}" y="${(ay + labelOffset).toFixed(1)}" text-anchor="end" fill="#c2dce8" font-size="10">均成本 ${money(avg)}</text>`;
+      }
+      linesSvg += `<line x1="${axisX}" y1="${py.toFixed(1)}" x2="${W - 6}" y2="${py.toFixed(1)}" stroke="#ffd166" stroke-width="1.6"/>`;
+      linesSvg += `<rect x="${W - 76}" y="${(py - 8).toFixed(1)}" width="70" height="16" rx="4" fill="#2a2414" stroke="#ffd166" stroke-width="1"/>`;
+      linesSvg += `<text x="${W - 41}" y="${(py + 3.5).toFixed(1)}" text-anchor="middle" fill="#ffd166" font-size="10" font-weight="600">现价 ${money(p)}</text>`;
+      const svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin:4px 0 6px;background:#0d1820;border:1px solid #223542;border-radius:8px">${ticksSvg}${barsSvg}${linesSvg}</svg>`;
+      const trapped = r.chip_trapped ?? (100 - r.winner_rate);
+      const zl = r.chip_zone_low, zh = r.chip_zone_high;
+      let zoneHtml = '<div class="cp-zone"><b style="color:var(--accent)">上方无明显套牢区</b>（获利盘 ' + r.winner_rate.toFixed(1) + '%，上方筹码轻）</div>';
+      if (zl && zh) {
+        const lp = p > 0 ? ((zl / p - 1) * 100).toFixed(1) : '0.0';
+        const hp = p > 0 ? ((zh / p - 1) * 100).toFixed(1) : '0.0';
+        const rangeTxt = zl === zh ? `${money(zl)} 元（+${lp}%）` : `${money(zl)} ~ ${money(zh)} 元（+${lp}% ~ +${hp}%）`;
+        zoneHtml = `<div class="cp-zone"><b style="color:var(--up)">上方套牢压力区：${rangeTxt}</b><br><span class="muted">红柱=套牢盘 ${trapped.toFixed(1)}% · 青柱=获利盘 ${r.winner_rate.toFixed(1)}% · 距压力 +${r.chip_headroom != null ? r.chip_headroom.toFixed(1) : '0.0'}%</span></div>`;
+      }
+      chipPop.innerHTML = `
+        <div class="cp-head"><b>${r.name} · ${r.code} 筹码分布</b><span class="muted">${r.chip_date || ''}</span></div>
+        ${svg}
+        ${zoneHtml}
+        <div class="cp-grid">
+          <div><span>获利盘：</span><b>${r.winner_rate.toFixed(1)}%</b></div>
+          <div><span>平均成本：</span><b>${avg != null ? money(avg) + ' 元' : '—'}</b></div>
+          <div><span>70%集中区：</span>${c15 != null && c85 != null ? money(c15) + ' ~ ' + money(c85) : '—'}</div>
+          <div><span>90%区间：</span>${c5 != null && c95 != null ? money(c5) + ' ~ ' + money(c95) : '—'}</div>
+        </div>`;
+    }
+    chipPop.hidden = false;
+    const pw = chipPop.offsetWidth, ph = chipPop.offsetHeight;
+    let left = rect.left, top = rect.bottom + 6;
+    if (left + pw > window.innerWidth - 12) left = Math.max(12, window.innerWidth - pw - 12);
+    if (top + ph > window.innerHeight - 12) top = Math.max(12, rect.top - ph - 6);
+    chipPop.style.left = left + 'px';
+    chipPop.style.top = top + 'px';
   }
 
   function showConditionAlerts() {
@@ -349,13 +474,28 @@
     });
     const q = search.value.trim().toLowerCase();
     const rowPats = r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || []);
+    const matchState = r => !stateFilter.value || ({
+      volchip: (r.patterns || []).includes('量价健康') && !!r.chip_clear,
+      chipclear: !!r.chip_clear,
+      fresh: r.pick && !r.watch_only,
+      watch: !!r.watch_only,
+    })[stateFilter.value];
     const filtered = rows.filter(r =>
+      matchState(r) &&
       (!patternFilter.value || rowPats(r).includes(patternFilter.value)) &&
       [r.name, r.code, r.industry, ...rowPats(r)].join(' ').toLowerCase().includes(q)
     );
     drawCharts(filtered);
     filtered.sort((a, b) => {
-      if (sort === 'patterns') return direction * ((a.patterns || []).length - (b.patterns || []).length) || ((a.percentile ?? 100) - (b.percentile ?? 100));
+      if (sort === 'patterns') {
+        const va = (a.patterns || []).includes('量价健康') ? 0 : 1;
+        const vb = (b.patterns || []).includes('量价健康') ? 0 : 1;
+        return (Number(!!a.watch_only) - Number(!!b.watch_only))
+          || (va - vb)
+          || (Number(!a.chip_clear) - Number(!b.chip_clear))
+          || direction * (rowPats(a).length - rowPats(b).length)
+          || ((a.percentile ?? 100) - (b.percentile ?? 100));
+      }
       const x = a[sort], y = b[sort];
       if (x == null || y == null) return (x == null) - (y == null);
       return direction * (typeof x === 'string' ? x.localeCompare(y, 'zh-CN') : x - y) || a.code.localeCompare(b.code);
@@ -369,14 +509,31 @@
 
     find('tbody').replaceChildren(...filtered.map(r => {
       const tr = document.createElement('tr');
-      tr.tabIndex = 0;
-      tr.onpointerenter = e => showKlineTip(r, e.clientX, e.clientY);
-      tr.onpointermove = e => { if (!klineTip.hidden) positionKlineTip(e.clientX, e.clientY); };
-      tr.onpointerleave = tr.onblur = () => { klineTip.hidden = true; };
-      tr.onfocus = () => { const box = tr.getBoundingClientRect(); showKlineTip(r, box.left + 120, box.bottom); };
       for (const [key, , format] of columns) {
         const td = tr.insertCell(), val = r[key];
         td.textContent = val == null || val === '' ? '—' : format ? format(val) : val;
+        if (key === 'winner_rate') {
+          td.textContent = '';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'chip-btn' + (r.chip_excluded || r.chip_risk ? ' risk' : (r.chip_clear ? ' good' : ''));
+          if (val != null) {
+            const trapped = r.chip_trapped ?? (100 - val);
+            const zl = r.chip_zone_low, zh = r.chip_zone_high;
+            const topTxt = (zl && zh) ? (zl === zh ? '压力 ' + money(zl) : '压力 ' + money(zl) + '–' + money(zh)) : '远离套牢 · 通畅';
+            const tag = r.chip_clear ? '远离套牢' : (r.chip_excluded || r.chip_risk ? '靠近套牢' : '套牢 ' + trapped.toFixed(0) + '%');
+            const subTxt = (zl && zh) ? tag + ' · 空间 +' + (r.chip_headroom != null ? r.chip_headroom.toFixed(1) : '0.0') + '%' : '获利 ' + val.toFixed(1) + '%';
+            btn.innerHTML = `<span>${topTxt}</span><small>${subTxt}</small>`;
+          } else {
+            btn.innerHTML = '<span>查看筹码</span><small>待同步</small>';
+          }
+          td.onpointerenter = () => showChipPopover(r, btn);
+          td.onpointerleave = () => { chipPop.hidden = true; };
+          btn.onfocus = () => showChipPopover(r, btn);
+          btn.onblur = () => { chipPop.hidden = true; };
+          td.append(btn);
+          continue;
+        }
         if (key === 'name') {
           const small = document.createElement('small');
           let suffix = '';
@@ -388,6 +545,14 @@
           }
           small.textContent = r.code + suffix;
           td.append(small);
+          if ((r.kline60 || r.kline30 || r.kline15)?.length) {
+            td.classList.add('kline-hover');
+            td.tabIndex = 0;
+            td.onpointerenter = e => showKlineTip(r, e.clientX, e.clientY);
+            td.onpointermove = e => { if (!klineTip.hidden) positionKlineTip(e.clientX, e.clientY); };
+            td.onpointerleave = td.onblur = () => { klineTip.hidden = true; };
+            td.onfocus = () => { const box = td.getBoundingClientRect(); showKlineTip(r, box.right, box.top); };
+          }
         }
         if (key === 'patterns') {
           if (r.watch_only && (!val || !val.length)) {
@@ -406,6 +571,7 @@
     find('.table-wrap').scrollTop = 0;
   }
 
+  stateFilter.onchange = render;
   patternFilter.onchange = render;
   search.oninput = render;
 

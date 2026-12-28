@@ -24,6 +24,7 @@ SOURCES = (
     ("duckhead", "纯体态选妃"),
 )
 TRACK_DAYS = 5
+COMPARE_HISTORY_DAYS = 15
 
 lock = Lock()
 error = ""
@@ -78,7 +79,13 @@ def _normalize_row(row: dict) -> dict:
 
 
 def archive_selection(source: str, report: dict):
-    """Save a daily snapshot of selected stocks for the given source ('stocks' or 'duckhead')."""
+    """Save a daily snapshot of selected stocks for the given source ('stocks' or 'duckhead').
+
+    Historical archives are strictly immutable:
+    - Any past trading day's existing non-empty archive is never modified or overwritten.
+    - On the same trading day, previously archived stocks are never deleted or mutated
+      (append-only merge by code), so stocks eliminated later remain in historical records.
+    """
     if source not in ("stocks", "duckhead") or not isinstance(report, dict):
         return None
     day = str(report.get("day") or "").strip()
@@ -87,8 +94,17 @@ def archive_selection(source: str, report: dict):
     raw_rows = report.get("selected") if source == "stocks" else report.get("rows")
     if not isinstance(raw_rows, list):
         return None
-    seen = set()
-    items = []
+    target = ARCHIVE_ROOT / source / f"{day}.json"
+    existing = _load_json(target, {})
+    existing_items = existing.get("items") if isinstance(existing.get("items"), list) else []
+    today_iso = datetime.now(CHINA_TIME).date().isoformat()
+    # Past trading day archives are frozen forever once saved.
+    if existing_items and day < today_iso:
+        return target
+
+    seen = {item["code"] for item in existing_items if isinstance(item, dict) and item.get("code")}
+    items = list(existing_items)
+    added = 0
     for row in raw_rows:
         # Skip pure observation-pool carryovers so each pick is tracked once from its actual trigger day.
         if row.get("watch_only"):
@@ -98,6 +114,13 @@ def archive_selection(source: str, report: dict):
             continue
         seen.add(item["code"])
         items.append(item)
+        added += 1
+
+    # Do not rewrite an existing file if nothing new was added.
+    if existing_items and added == 0:
+        return target
+    if not items and (report.get("relay") or raw_rows) and target.exists():
+        return target
     payload = {
         "source": source,
         "day": day,
@@ -105,16 +128,13 @@ def archive_selection(source: str, report: dict):
         "count": len(items),
         "items": items,
     }
-    target = ARCHIVE_ROOT / source / f"{day}.json"
-    # An observation-only relay is not a new screening of the same day.
-    if not items and (report.get("relay") or raw_rows) and target.exists():
-        return target
     _save_json(target, payload)
     return target
 
 
 def sync_latest_reports():
-    """Ensure current live reports for both screeners are archived locally."""
+    """Ensure current live reports for both screeners are archived without mutating past history."""
+    today_iso = datetime.now(CHINA_TIME).date().isoformat()
     for source, report_path in (("stocks", STOCKS_REPORT), ("duckhead", DUCKHEAD_REPORT)):
         report = _load_json(report_path, {})
         day = str(report.get("day") or "").strip()
@@ -122,9 +142,13 @@ def sync_latest_reports():
             continue
         target = ARCHIVE_ROOT / source / f"{day}.json"
         existing = _load_json(target, {})
+        existing_items = existing.get("items") if isinstance(existing.get("items"), list) else []
+        # Never touch past trading days that already have an archive.
+        if existing_items and day < today_iso:
+            continue
         new_updated = str(report.get("updated") or "")
         old_updated = str(existing.get("updated") or "")
-        if not existing or (new_updated and new_updated > old_updated):
+        if not existing_items or (new_updated and new_updated > old_updated):
             archive_selection(source, report)
 
 
@@ -513,10 +537,14 @@ def snapshot(force: bool = False) -> dict:
     preview = _load_json(ARCHIVE_ROOT / 'preview.json', {})
     if preview:
         preview['base'] = previous_weekday(date.fromisoformat(preview['day'])).isoformat()
+    stocks_eval = _evaluate_source("stocks", "钱+体态选妃", bars, preview)
+    duck_eval = _evaluate_source("duckhead", "纯体态选妃", bars, preview)
+    compare_days = sorted(set(stocks_eval["days"]) | set(duck_eval["days"]), reverse=True)[:COMPARE_HISTORY_DAYS]
     return {
         "preview_day": preview.get('day'),
-        "stocks": _evaluate_source("stocks", "钱+体态选妃", bars, preview),
-        "duckhead": _evaluate_source("duckhead", "纯体态选妃", bars, preview),
+        "compare_days": compare_days,
+        "stocks": stocks_eval,
+        "duckhead": duck_eval,
         "price_updated": cache.get("updated") or "",
         "latest_price_day": cache.get("latest_day") or "",
         "busy": lock.locked(),

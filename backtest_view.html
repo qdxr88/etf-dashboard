@@ -80,6 +80,11 @@
 #bt-first tr:hover td{background:#203643}
 #bt-first .bt-subtable-wrap{max-height:460px}
 #bt-first thead tr:first-child th:first-child,#bt-first td:first-child{position:sticky;left:0;background:#192832}
+.bt-day-tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:2px 0 4px}
+.bt-day-tabs button{padding:5px 11px;border-radius:7px;border:1px solid var(--line);background:#0e171f;color:var(--muted);font-size:12.5px;font-weight:600;cursor:pointer;border-bottom:1px solid var(--line)}
+.bt-day-tabs button:hover{color:var(--text);border-color:#46616e}
+.bt-day-tabs button[aria-selected="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.bt-day-tabs button small{font-weight:400;opacity:.8;margin-left:4px;font-size:11px}
 </style>
 
 <div class="bt-switch" role="tablist" aria-label="切换选妃回测明细">
@@ -152,7 +157,7 @@
 
 <details style="margin-top:16px">
 <summary>回测口径与本地存档说明</summary>
-<p><b>每日自动保存</b>　每次运行「钱+体态选妃」或「纯体态选妃」完成后，系统会自动把当日入选结果分别保存到本地 <code>.sx-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.sx-cache/backtest/duckhead/YYYY-MM-DD.json</code>，同一交易日多次刷新会更新当日最新结果，不同交易日永久独立保留。</p>
+<p><b>每日自动保存（历史不可篡改）</b>　每次运行「钱+体态选妃」或「纯体态选妃」完成后，系统会自动把当日入选结果分别保存到本地 <code>.sx-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.sx-cache/backtest/duckhead/YYYY-MM-DD.json</code>。过去交易日的存档永久冻结不可更改；同一交易日多次刷新仅追加新触发标的，不删除或改动已归档记录（即便日后标的因不满足条件被剔除，历史回测记录依然完整保留）。上方表现对比表支持按最近 15 个存档日期选项卡切换查看。</p>
 <p><b>5 日收益计算</b>　以选入日（T0）前复权收盘价为基准，分别计算后续第 1 至第 5 个交易日（T+1 ~ T+5）收盘累计涨跌幅；<b>5日最高</b>为 T+1~T+5 期间盘中最高价相对选入日收盘的最大浮盈，<b>5日最大回撤</b>为期间盘中最低价相对选入日收盘的最大跌幅。胜率为对应交易日收益 &gt; 0% 的标的占比。</p>
 </details>
 
@@ -389,32 +394,40 @@
     }).join('');
   }
 
-  let firstKey = '1.avg', firstAsc = false;
+  let firstKey = '1.avg', firstAsc = false, firstDay = '';
   function renderFirst(data) {
     const box = document.getElementById('bt-first');
     const sources = ['stocks','duckhead'];
     const rows = sources.map(k => data[k].records);
-    const day = rows.flat().filter(r => r.d1 != null).map(r => r.day).sort().pop();
-    if (!day) { box.textContent = '首日对比 · 等待首个交易日行情'; return; }
+    const days15 = (data.compare_days && data.compare_days.length)
+      ? data.compare_days.slice(0, 15)
+      : [...new Set(rows.flat().map(r => r.day))].sort().reverse().slice(0, 15);
+    if (!days15.length) { box.textContent = '首日表现对比 · 暂无历史存档'; return; }
+    const trackedDays = new Set(rows.flat().filter(r => r.d1 != null).map(r => r.day));
+    if (!firstDay || !days15.includes(firstDay)) {
+      firstDay = days15.find(d => trackedDays.has(d)) || days15[0];
+    }
+    const day = firstDay;
     const picks = rows.map(list => list.filter(r => r.day === day));
     const times = picks.flat().map(r => r.quote_time).filter(Boolean).sort();
     const clock = t => t.slice(0,2)+':'+t.slice(2,4)+':'+t.slice(4);
-    const groups = new Map([['',[[],[]]]]);
+    const groups = new Map([['',[[],[],0,0]]]);
     picks.forEach((list,i) => list.forEach(r => {
       for (const pat of new Set(['',...r.patterns])) {
-        if (!groups.has(pat)) groups.set(pat,[[],[]]);
+        if (!groups.has(pat)) groups.set(pat,[[],[],0,0]);
+        groups.get(pat)[i+2] += 1;
         if (r.d1 != null) groups.get(pat)[i].push(r.d1);
       }
     }));
-    function stats(v) {
+    function stats(v, total) {
       const n = v.length;
-      if (!n) return null;
+      if (!n) return total ? {n:0,up:0,total,rate:null,avg:null,median:null} : null;
       v.sort((a,b)=>a-b);
       const up = v.filter(x=>x>0).length;
-      return {n,up,rate:100*up/n,avg:v.reduce((a,b)=>a+b,0)/n,
+      return {n,up,total,rate:100*up/n,avg:v.reduce((a,b)=>a+b,0)/n,
         median:(v[Math.floor((n-1)/2)]+v[Math.floor(n/2)])/2};
     }
-    const lines = [...groups].map(([name,pair])=>({name,values:pair.map(stats)}));
+    const lines = [...groups].map(([name,quad])=>({name,values:[stats(quad[0],quad[2]),stats(quad[1],quad[3])]}));
     const [a,b] = lines[0].values;
     const [side, metric] = firstKey.split('.');
     const patterns = lines.slice(1).sort((x,y) => {
@@ -424,9 +437,12 @@
       if (left == null || right == null) return Number(left == null) - Number(right == null);
       return direction * (left - right);
     });
-    const color = x => '<td style="color:'+(x>0?'var(--up)':x<0?'var(--down)':'inherit')+'">'+fmtSigned(x)+'</td>';
-    const cells = (s,i,name) => !s ? '<td colspan="4">—</td>' :
-      `<td><button type="button" data-list="${i}" data-pattern="${esc(name)}" title="查看逐股明细">${s.up} / ${s.n}</button></td>${color(s.avg)}${color(s.median)}<td>${s.rate.toFixed(1)}%</td>`;
+    const color = x => x == null ? '<td class="muted">—</td>' : '<td style="color:'+(x>0?'var(--up)':x<0?'var(--down)':'inherit')+'">'+fmtSigned(x)+'</td>';
+    const cells = (s,i,name) => !s ? '<td colspan="4">—</td>' : (
+      !s.n
+        ? `<td><button type="button" data-list="${i}" data-pattern="${esc(name)}" title="查看逐股明细">0 / ${s.total} (待T+1)</button></td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td>`
+        : `<td><button type="button" data-list="${i}" data-pattern="${esc(name)}" title="查看逐股明细">${s.up} / ${s.n}</button></td>${color(s.avg)}${color(s.median)}<td>${s.rate.toFixed(1)}%</td>`
+    );
     const sortButton = (key,label) => {
       const active = firstKey === key;
       const arrow = active ? (firstAsc ? '↑' : '↓') : '↕';
@@ -437,14 +453,29 @@
     const scrollLeft = box.querySelector('.bt-subtable-wrap')?.scrollLeft || 0;
     const diff = x => (x>0?'+':'')+x.toFixed(2)+' 个百分点';
     const unique = new Set(picks.flat().map(r=>r.code)).size;
-    box.innerHTML = `<strong>首日表现对比 · ${esc(day)} 入选 · ${times.length ? esc(data.preview_day)+' 盘中快照 '+clock(times[0])+' – '+clock(times.at(-1)) : '日线回测'}</strong>
+    const dayTabs = days15.map(d => {
+      const active = d === day;
+      const tag = trackedDays.has(d) ? '' : '<small>待T+1</small>';
+      return `<button type="button" role="tab" data-first-day="${esc(d)}" aria-selected="${active}" title="${esc(d)}">${esc(d.slice(5))}${tag}</button>`;
+    }).join('');
+    const modeLabel = times.length
+      ? `${esc(data.preview_day)} 盘中快照 ${clock(times[0])} – ${clock(times.at(-1))}`
+      : (trackedDays.has(day) ? '日线回测' : '待首个交易日行情');
+    box.innerHTML = `<div class="bt-day-tabs" role="tablist" aria-label="近 15 日选股表现日期切换">${dayTabs}</div>
+      <strong>首日表现对比 · ${esc(day)} 入选 · ${modeLabel}</strong>
       <div>钱+体态 ${picks[0].length} 只 · 纯体态 ${picks[1].length} 只 · 重合 ${picks.flat().length-unique} 只 · 去重 ${unique} 只
-      ${a && b ? '<br>钱+体态相对纯体态　平均收益差 '+diff(a.avg-b.avg)+'　上涨率差 '+diff(a.rate-b.rate) : ''}</div>
+      ${a && b && a.avg != null && b.avg != null ? '<br>钱+体态相对纯体态　平均收益差 '+diff(a.avg-b.avg)+'　上涨率差 '+diff(a.rate-b.rate) : ''}</div>
       <div class="bt-subtable-wrap"><table class="bt-subtable"><thead><tr><th rowspan="2">${sortButton('name','形态')}</th><th colspan="4" style="text-align:center;color:var(--accent)">钱+体态选妃</th><th colspan="4" style="text-align:center;color:#7eb6ff">纯体态选妃</th></tr>
       <tr>${heading(0)}${heading(1)}</tr></thead><tbody>${[lines[0],...patterns].map(p=>`<tr><td>${esc(p.name||'全部标的')}</td>${p.values.map((s,i)=>cells(s,i,p.name)).join('')}</tr>`).join('')}</tbody></table></div>
-      <small class="muted">最近有首日行情的入选批次。点击表头切换升降序，上涨数和有效数可分别排序。点击上涨 / 有效数量查看个股。多形态分别计入，全部标的按代码去重。盘中以最新价相对昨收计算，收盘日线优先。单日小样本仅供观察。</small>`;
+      <small class="muted">保留近 15 个选入日期选项卡，历史入选标的永久只增不删。点击表头切换升降序，点击上涨 / 有效数量查看对应日期的逐股明细。多形态分别计入，全部标的按代码去重。</small>`;
     box.querySelector('.bt-subtable-wrap').scrollLeft = scrollLeft;
     box.onclick = e => {
+      const tab = e.target.closest('button[data-first-day]');
+      if (tab) {
+        firstDay = tab.dataset.firstDay;
+        renderFirst(data);
+        return;
+      }
       const order = e.target.closest('button[data-order]');
       if (order) {
         const key = order.dataset.order;
@@ -460,7 +491,7 @@
       renderActivePanel();
       dayFilter.value = day;
       patFilter.value = btn.dataset.pattern;
-      stateFilter.value = 'tracked';
+      stateFilter.value = trackedDays.has(day) ? 'tracked' : '';
       searchInput.value = '';
       renderDetailRows();
       dayFilter.scrollIntoView({block:'center'});

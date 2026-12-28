@@ -16,7 +16,15 @@
 #industry-plot .stock-ring,#industry-plot .stock-legend div{cursor:help}
 #industry-plot .stock-legend div:is(:hover,:focus-visible){color:var(--accent);background:#21343e}
 #industry-tip{position:fixed;z-index:30;pointer-events:none;width:min(380px,calc(100vw - 20px));padding:14px 16px;background:#152631;border:1px solid #46616e;border-radius:12px;box-shadow:0 12px 36px #0008;font-size:13px;line-height:1.65;white-space:pre-line}
-#chip-popover{position:fixed;z-index:42;width:min(360px,calc(100vw - 20px));padding:14px 16px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12.5px;line-height:1.6}
+#chip-popover{position:fixed;z-index:42;pointer-events:none;width:min(360px,calc(100vw - 20px));padding:14px 16px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12.5px;line-height:1.6}
+#stock-kline-tip{position:fixed;z-index:43;pointer-events:none;width:560px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12px}
+#stock-kline-tip .kt-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+#stock-kline-tip .kt-head b{color:var(--accent);font-size:14px}
+#stock-kline-tip .kt-head span{color:var(--muted)}
+#stock-kline-tip svg{display:block;width:100%;height:auto}
+#stock-kline-tip .kt-foot{display:flex;justify-content:space-between;color:var(--muted);margin-top:4px;font-size:11px;gap:8px;flex-wrap:wrap}
+#stocks-view td.kline-hover{cursor:help}
+#stocks-view td.kline-hover:hover{color:var(--accent)}
 #chip-popover .cp-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
 #chip-popover .cp-head b{color:var(--accent);font-size:14px}
 #chip-popover .cp-close{background:transparent;border:0;color:var(--muted);font-size:15px;padding:0 4px;cursor:pointer}
@@ -110,7 +118,8 @@
 <figure><figcaption>总市值分布<span>亿元 · 按股票只数</span></figcaption><div class="stock-plot" id="cap-plot"></div></figure>
 </div>
 <div id="industry-tip" role="tooltip" hidden></div>
-<div id="chip-popover" role="dialog" aria-label="筹码分布与上方套牢区" hidden></div>
+<div id="chip-popover" role="tooltip" aria-label="筹码分布与上方套牢区" hidden></div>
+<div id="stock-kline-tip" role="tooltip" aria-label="近 60 日 K 线蜡烛图" hidden></div>
 <p class="chart-note">总市值优先取自 Tushare MCP，区间含下限、不含上限。市值分布仅反映公司规模，无法单独判断机构或游资参与情况。</p>
 <div class="table-wrap" tabindex="0" aria-label="个股条件匹配结果">
 <table aria-label="个股筛选结果"><thead><tr></tr></thead><tbody></tbody></table>
@@ -122,7 +131,7 @@
 <p>① 近 10 个交易日累计涨幅 ≥ 20%，且当日成交量 ≥ 前 5 日均量的 3 倍。</p>
 <p>② 截至前一交易日，近 5 个交易日累计涨幅 ≥ 10%，且当日换手率 ≥ 前 5 日平均换手率的 2 倍。换手率取自牛牛股日线。</p>
 <p>③ 近 20 个交易日累计涨幅 ≥ 30%，且日线 MACD（12、26、9）在零轴上方接近死叉。要求 DIF &gt; DEA &gt; 0，最近 5 根均为红柱，最近 4 次变化中至少 3 次缩短且当日缩短，最新红柱比本轮近 10 日峰值缩短至少 50%。至少需要 35 根日线。这是预警，死叉尚未确认。</p>
-<p>④ 高位长上影（避雷针）。截至前一交易日，近 20 个交易日累计涨幅 ≥ 30%，当日最高价达到含当日在内的近 20 日最高价的 97% 以上。上影线从开盘价与收盘价中的较高者算起，长度至少为该价格的 4%、实体的 2 倍，且占当日最高价与最低价之差的至少一半。阴阳线均适用。</p>
+<p>④ 高位长上影（避雷针）与放巨量长上影。高位避雷针：截至前一交易日近 20 日涨 ≥ 30%，当日最高价达近 20 日高点 97% 以上，上影线至少为开/收较高价的 4%、实体的 2 倍且占全天价差 ≥ 50%。放巨量长上影（不限前期涨幅）：当日成交量 ≥ 前 5 日均量的 3 倍，且上影线至少为开/收较高价的 2.5%、长度 ≥ 实体且占全天价差 ≥ 45%。阴阳线均适用。</p>
 <p>⑤ 近一个月涨幅达到 35% 即排除。按最新复权收盘价相对 20 个交易日前复权收盘价计算，无需同时满足其他条件。</p>
 <p>⑥ 放量反弹至前期成交密集区。将距今 21 至 120 个交易日的成交量按各日复权收盘价归集，在上下限价差不超过下限 12% 的区间内，至少有 20 天收盘，且成交量占这 100 日的 30% 以上。此前 20 日内曾收在区间下沿下方至少 10%，前收盘仍低于下沿。当日最高价高于前收盘并达到下沿的 97%，收盘未突破上沿，且成交量达到前 5 日均量的 3 倍才排除。成交密集区仅用于估算套牢压力。</p>
 <p>⑦ 特殊价位多次冲高。近 20 个交易日的最高价为整元价（500.00）、重复数字（31.31）或对称数字（31.13），且至少 3 次进入该最高价的 98% 至 100% 区间。连续多日进入只算一次，取其中最高价。复权价按分取整后判断。</p>
@@ -173,10 +182,9 @@
   const columns = [
     ['name','股票'],['patterns','命中条件',v=>v.join(' · ')||'—'],['flow_state','资金与量价'],
     ['winner_rate','筹码压力区',v=>'获利 '+v.toFixed(1)+'%'],
-    ['buy1','1 日主买 / 亿',money],['main1','1 日主力净额 / 亿',money],['active1','1 日主买净额 / 亿',money],
-    ['buy_ratio1','1 日主买占流通市值',pct],['flow_ratio1','1 日主力净额占流通市值',pct],
-    ['buy3','3 日主买 / 亿',money],['main3','3 日主力净额 / 亿',money],['active3','3 日主买净额 / 亿',money],
-    ['flow_ratio','3 日主力净额占流通市值',pct],['ret1','1 日涨幅',pct],['ret3','3 日涨幅',pct],
+    ['flow_ratio1','1 日主力净额占流通市值',pct],['active_ratio1','1 日主买净额占流通市值',pct],
+    ['flow_ratio','3 日主力净额占流通市值',pct],['active_ratio3','3 日主买净额占流通市值',pct],
+    ['ret1','1 日涨幅',pct],['ret3','3 日涨幅',pct],
     ['vol_step','均量比',multiple],['amt_step','均额比',multiple],['peak_vol','单日峰值量比',multiple],['shift','分时重心',pct],['industry','行业'],
     ['cap','总市值 / 亿',money],['float_cap','流通市值 / 亿',money],
     ['week','一周涨幅',pct],['gain','两周涨幅',pct],['gain20','近一月涨幅',pct],
@@ -188,9 +196,10 @@
   const headers = columns.map(([key,label]) => {
     const th = document.createElement('th'), button = document.createElement('button');
     button.textContent = label;
-    if (key==='flow_ratio') button.title='近三个交易日主力净额 ÷ 流通市值 × 100%';
     if (key==='flow_ratio1') button.title='当日主力净额 ÷ 流通市值 × 100%';
-    if (key==='buy_ratio1') button.title='当日全市场主动买入总额 ÷ 流通市值 × 100%';
+    if (key==='active_ratio1') button.title='当日主买净额 ÷ 流通市值 × 100%';
+    if (key==='flow_ratio') button.title='近三个交易日主力净额 ÷ 流通市值 × 100%';
+    if (key==='active_ratio3') button.title='近三个交易日主买净额 ÷ 流通市值 × 100%';
     button.onclick = () => {
       direction = sort===key ? -direction : ['name','industry','percentile'].includes(key)?1:-1;
       sort = key;
@@ -204,13 +213,70 @@
   const bands=['50 以下','50–100','100–300','300–500','500–1000','1000 及以上'];
   const tip=find('#industry-tip');
   const chipPop=find('#chip-popover');
+  const klineTip=find('#stock-kline-tip');
   const hideTip=()=>{tip.hidden=true};
   const hideChip=()=>{chipPop.hidden=true};
-  window.addEventListener('scroll',hideTip,true);
-  window.addEventListener('resize',()=>{hideTip();hideChip();});
-  window.addEventListener('hashchange',()=>{hideTip();hideChip();});
-  window.addEventListener('keydown',e=>{if(e.key==='Escape'){hideTip();hideChip();}});
+  const hideKline=()=>{klineTip.hidden=true};
+  window.addEventListener('scroll',()=>{hideTip();hideChip();hideKline();},true);
+  window.addEventListener('resize',()=>{hideTip();hideChip();hideKline();});
+  window.addEventListener('hashchange',()=>{hideTip();hideChip();hideKline();});
+  window.addEventListener('keydown',e=>{if(e.key==='Escape'){hideTip();hideChip();hideKline();}});
   document.addEventListener('click',e=>{if(!chipPop.hidden && !chipPop.contains(e.target) && !e.target.closest('.chip-btn')) hideChip();});
+
+  function renderKline60Svg(bars) {
+    if (!bars || !bars.length) return '';
+    const W = 532, H = 210, padL = 46, padR = 10, padT = 12, kH = 128, vTop = 150, vH = 42;
+    const highs = bars.map(b => b[3]), lows = bars.map(b => b[4]), vols = bars.map(b => b[5] || 0);
+    const maxP = Math.max(...highs), minP = Math.min(...lows);
+    const spanP = maxP - minP || 1;
+    const maxV = Math.max(...vols, 1);
+    const step = (W - padL - padR) / bars.length;
+    const bw = Math.max(2.5, Math.min(8, step * 0.68));
+    const yP = p => padT + (maxP - p) / spanP * kH;
+    const parts = [];
+    for (const [val, y] of [[maxP, padT], [(maxP + minP) / 2, padT + kH / 2], [minP, padT + kH]]) {
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#243a47" stroke-dasharray="2,3"/>`);
+      parts.push(`<text x="${padL - 4}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#8ca3b0" font-size="10">${val.toFixed(2)}</text>`);
+    }
+    bars.forEach((b, i) => {
+      const [, o, c, h, l, vol] = b;
+      const cx = padL + step * (i + 0.5);
+      const up = c >= o;
+      const color = up ? '#ff6b6b' : '#3dd9c0';
+      const yH = yP(h), yL = yP(l), yO = yP(o), yC = yP(c);
+      const top = Math.min(yO, yC), bh = Math.max(1.5, Math.abs(yO - yC));
+      parts.push(`<line x1="${cx.toFixed(1)}" y1="${yH.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yL.toFixed(1)}" stroke="${color}" stroke-width="1"/>`);
+      parts.push(`<rect x="${(cx - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="${up ? '#112029' : color}" stroke="${color}" stroke-width="1"/>`);
+      const vh = Math.max(1, (vol || 0) / maxV * vH);
+      parts.push(`<rect x="${(cx - bw / 2).toFixed(1)}" y="${(vTop + vH - vh).toFixed(1)}" width="${bw.toFixed(1)}" height="${vh.toFixed(1)}" fill="${color}" fill-opacity="0.7"/>`);
+    });
+    const firstDay = bars[0][0].slice(5), midDay = bars[Math.floor(bars.length / 2)][0].slice(5), lastDay = bars[bars.length - 1][0].slice(5);
+    parts.push(`<text x="${padL}" y="${H - 2}" fill="#8ca3b0" font-size="10">${firstDay}</text>`);
+    parts.push(`<text x="${((padL + W - padR) / 2).toFixed(1)}" y="${H - 2}" text-anchor="middle" fill="#8ca3b0" font-size="10">${midDay}</text>`);
+    parts.push(`<text x="${W - padR}" y="${H - 2}" text-anchor="end" fill="#8ca3b0" font-size="10">${lastDay}</text>`);
+    return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
+  }
+
+  function positionKlineTip(x, y) {
+    const w = klineTip.offsetWidth || 560, h = klineTip.offsetHeight || 266;
+    const left = Math.max(10, x + w + 24 < innerWidth ? x + 16 : x - w - 16);
+    const top = Math.max(10, Math.min(y - 20, innerHeight - h - 10));
+    klineTip.style.left = left + 'px';
+    klineTip.style.top = top + 'px';
+  }
+
+  function showKlineTip(r, x, y) {
+    const bars = r.kline60 || r.kline30;
+    if (!bars?.length) return;
+    hideChip();
+    const head = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>近 ${bars.length} 日 K 线</span></div>`;
+    const pos = r.percentile != null ? '三年分位 ' + pct(r.percentile) : '';
+    const pats = ((r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || [])).slice(0, 3).join(' · ');
+    const foot = `<div class="kt-foot"><span>${pats}</span><span>${pos}</span></div>`;
+    klineTip.innerHTML = head + renderKline60Svg(bars) + foot;
+    klineTip.hidden = false;
+    positionKlineTip(x, y);
+  }
 
   function showChipPopover(r, btn) {
     const rect = btn.getBoundingClientRect();
@@ -451,15 +517,16 @@
     for (const r of rows) {
       if (r.float_cap > 0) {
         if (r.flow_ratio1 == null && r.main1 != null) r.flow_ratio1 = 100 * r.main1 / r.float_cap;
-        if (r.buy_ratio1 == null && r.buy1 != null) r.buy_ratio1 = 100 * r.buy1 / r.float_cap;
+        if (r.active_ratio1 == null && r.active1 != null) r.active_ratio1 = 100 * r.active1 / r.float_cap;
+        if (r.flow_ratio == null && r.main3 != null) r.flow_ratio = 100 * r.main3 / r.float_cap;
+        if (r.active_ratio3 == null && r.active3 != null) r.active_ratio3 = 100 * r.active3 / r.float_cap;
       }
     }
     const visible = key => {
-      if (days==='selected') return key!=='buy_ratio1';
+      if (days==='selected') return true;
       if (key==='winner_rate') return false;
-      if (days==='buy1') return !['buy3','main3','active3','ret3','flow_ratio'].includes(key);
-      if (days==='rows') return !['buy3','main3','active3','ret3','flow_ratio','buy_ratio1'].includes(key);
-      return !['buy1','main1','active1','ret1','buy_ratio1','flow_ratio1'].includes(key);
+      if (days==='buy1' || days==='rows') return !['flow_ratio','active_ratio3','ret3'].includes(key);
+      return !['flow_ratio1','active_ratio1','ret1'].includes(key);
     };
     headers.forEach((th,i) => {
       th.hidden=!visible(columns[i][0]);
@@ -513,6 +580,14 @@
           if (days!=='selected') suffix=' · 第 '+r.rank+' 名'; else if(!r.watch_only) suffix=' · 本次通过'+(r.entry_day?' · '+r.entry_day.slice(5)+' 入池':'');
           code.textContent = r.code + suffix;
           td.append(code);
+          if (days==='selected' && (r.kline60 || r.kline30)?.length) {
+            td.classList.add('kline-hover');
+            td.tabIndex = 0;
+            td.onpointerenter = e => showKlineTip(r, e.clientX, e.clientY);
+            td.onpointermove = e => { if (!klineTip.hidden) positionKlineTip(e.clientX, e.clientY); };
+            td.onpointerleave = td.onblur = hideKline;
+            td.onfocus = () => { const box = td.getBoundingClientRect(); showKlineTip(r, box.right, box.top); };
+          }
         }
         if (key==='winner_rate') {
           td.textContent = '';
@@ -533,7 +608,11 @@
           } else {
             btn.innerHTML = '<span>查看筹码</span><small>待同步</small>';
           }
-          btn.onclick = ev => { ev.stopPropagation(); showChipPopover(r, btn); };
+          td.onpointerenter = () => { hideKline(); showChipPopover(r, btn); };
+          td.onpointerleave = hideChip;
+          btn.onfocus = () => { hideKline(); showChipPopover(r, btn); };
+          btn.onblur = hideChip;
+          btn.onclick = ev => { ev.stopPropagation(); hideKline(); showChipPopover(r, btn); };
           td.append(btn);
         }
         if ((key==='hot' && value) || (key==='percentile' && value>=80) || (key==='cap' && value!=null && (value<50 || value>=3000)) || (key==='float_cap' && value!=null && value<50)) td.className='risk';
@@ -583,6 +662,10 @@
             if (r.shadow_excluded) {
               const shadow=r.high-Math.max(r.opening,r.price);
               notes.push('已排除 · 高位长上影（避雷针）· 前 20 日涨 '+pct(r.prior_gain20)+' · 上影线占全天价差 '+pct(100*shadow/(r.high-r.low)));
+            }
+            if (r.vol_shadow_excluded) {
+              const shadow=r.high-Math.max(r.opening,r.price);
+              notes.push('已排除 · 放巨量长上影 · 成交量为前 5 日均量的 '+money(r.volume_ratio)+' 倍 · 上影线占全天价差 '+pct(100*shadow/(r.high-r.low)));
             }
             if (r.turnover_ratio===null) notes.push('换手率数据不足，未判断换手放大');
             for (const text of notes) {
