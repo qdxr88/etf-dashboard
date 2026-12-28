@@ -703,9 +703,9 @@ def build():
 
 def build_legacy():
     existing_pool = load_pool()
-    flow_history.progress = "正在读取同花顺 1 日和 3 日榜单…"
+    flow_history.set_progress("正在读取同花顺 1 日和 3 日榜单…", 10)
     day, daily, three_day, market, quotes, flow_source = flow_lists(existing_pool)
-    flow_history.progress = flow_source + " · 正在复核双榜及历史入选股…"
+    flow_history.set_progress(flow_source + " · 正在复核双榜及历史入选股…", 25)
     previous = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
     if str(day) < previous.get("day", ""):
         raise ValueError("Stale rankings")
@@ -783,8 +783,24 @@ def build_legacy():
         row["source"] = data.get("source", "SXData" if relay else "腾讯财经")
         return row
 
+    done_codes = 0
+    total_codes = max(len(codes), 1)
+    done_lock = Lock()
+
+    def one_tracked(code):
+        nonlocal done_codes
+        res = one(code)
+        with done_lock:
+            done_codes += 1
+            if done_codes % 20 == 0 or done_codes == total_codes:
+                flow_history.set_progress(
+                    f"{flow_source} · 复核日线与技术形态 {done_codes}/{total_codes}…",
+                    25 + 55 * done_codes / total_codes,
+                )
+        return res
+
     with ThreadPoolExecutor(5) as pool:
-        metrics = dict(zip(codes, pool.map(one, codes)))
+        metrics = dict(zip(codes, pool.map(one_tracked, codes)))
 
     def screen(stocks):
         rows = []
@@ -827,7 +843,7 @@ def build_legacy():
 
     candidates = {r["code"]: r["name"] for r in all_rows if r["pick"] or r["code"] in existing_pool}
     risk_day = max(day, datetime.now(CHINA_TIME).date())
-    flow_history.progress = "正在复核入选股及风险公告…"
+    flow_history.set_progress("正在复核入选股及风险公告…", 88)
     prior_risks = {r["code"]: r["risks"] for key in ("rows","rows3","selected")
                    for r in previous.get(key, []) if r.get("risks")}
     risk_map = stock_risks.screen_risks(candidates, risk_day, fallback=prior_risks)
@@ -872,7 +888,7 @@ def refresh():
     except Exception:
         error = "Tushare 四榜未完整更新，已保留上次数据。"
     finally:
-        flow_history.progress = ""
+        flow_history.set_progress("", 0.0)
         lock.release()
 
 
@@ -972,7 +988,8 @@ def snapshot(force=False):
     slot_due = due and refresh_due({"updated": attempted}, now)
     if (force or slot_due or (outdated and time.time() - last_attempt >= 3600)) and lock.acquire(False):
         Thread(target=refresh, daemon=True).start()
-    return dict(report, busy=lock.locked(), error=error, progress=flow_history.progress)
+    return dict(report, busy=lock.locked(), error=error, progress=flow_history.progress,
+                progress_pct=round(flow_history.progress_pct, 1))
 
 
 if __name__ == "__main__":

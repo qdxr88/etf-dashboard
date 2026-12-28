@@ -1,4 +1,4 @@
-﻿"""Tushare MCP daily cash-flow and volume data for the four stock screens."""
+"""Tushare MCP daily cash-flow and volume data for the four stock screens."""
 import json
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -350,18 +350,17 @@ def apply_chip_metrics(row, cyq, cyq_day=""):
     row["chip_headroom"] = headroom
 
     # 远离套牢盘判定与硬排除:
-    # 1) 排除：套牢盘 >= 15% 且距上方压力位 < 12%；或重度套牢 >= 50% 且距上方压力位 < 18%
-    # 2) 优选（chip_clear = 远离套牢盘）：套牢盘 < 15%（上方无压或距 95% 上沿 >= 8%），或距上方套牢压力位 >= 15%
-    near_trap = trapped >= 15.0 and headroom is not None and headroom < 12.0
-    heavy_trap = trapped >= 50.0 and headroom is not None and headroom < 18.0
-    if near_trap or heavy_trap:
+    # 1) 排除：存在套牢盘 (>= 15%) 且距上方压力位空间 <= 10%
+    # 2) 优选（chip_clear = 远离套牢盘）：套牢盘 < 15%（上方无压或距 95% 上沿 >= 8%），或距上方套牢压力位空间 > 10%
+    near_trap = trapped >= 15.0 and headroom is not None and headroom <= 10.0
+    if near_trap:
         row["chip_risk"] = dict(
             trapped=trapped,
             winner_rate=row["winner_rate"],
             resistance=row["chip_resistance"],
             res_label=res_label,
             headroom=headroom,
-            limit=18.0 if heavy_trap else 12.0,
+            limit=10.0,
             date=row["chip_date"],
         )
         row["chip_clear"] = False
@@ -369,7 +368,7 @@ def apply_chip_metrics(row, cyq, cyq_day=""):
         row["chip_risk"] = None
         row["chip_clear"] = bool(
             (trapped < 15.0 and (headroom is None or headroom >= 8.0))
-            or (headroom is not None and headroom >= 15.0)
+            or (headroom is not None and headroom > 10.0)
         )
 
 
@@ -384,7 +383,7 @@ def turnover_windows(days,latest):
 def build(screen,force=True,base_pool=None):
     import flow_history
     now=datetime.now(screen.CHINA_TIME)
-    flow_history.progress='Tushare MCP · 核对资金流、日线和流通市值…'
+    flow_history.set_progress('Tushare MCP · 核对资金流、日线和流通市值…', 10)
     previous=json.loads(screen.REPORT.read_bytes()) if screen.REPORT.exists() else {}
     dataset=download(now.date(),force)
     days,bars,names,basic,flows=dataset
@@ -398,13 +397,14 @@ def build(screen,force=True,base_pool=None):
     pending=set(pool)-rows.keys()
     history={}
     needed=[c for c,r in rows.items() if r['flow_state']=='分时待确认']
-    flow_history.progress=f'核对 {len(needed)} 只候选股的分时成交重心…'
+    flow_history.set_progress(f'核对 {len(needed)} 只候选股的分时成交重心…', 20)
     with ThreadPoolExecutor(5) as workers:
         for code,value in zip(needed,workers.map(lambda c:minute(c,days[0]),needed)):
             rows[code]['shift']=value
             assess(rows[code])
+    total_rows = max(len(rows), 1)
     for i,(code,r) in enumerate(rows.items()):
-        if i%30==0:flow_history.progress=f'复核技术形态及量能 {i}/{len(rows)}…'
+        if i%30==0:flow_history.set_progress(f'复核技术形态及量能 {i}/{len(rows)}…', 25 + 50 * i / total_rows)
         r.update(rank=min([ranking[k][code] for k in r['lists']] or [501]),flow=r['main1'],
                  flow1=r['main1'],flow3=r['main3'],source='Tushare MCP',patterns=[])
         series,vols=historical(code,days,bars)
@@ -430,7 +430,7 @@ def build(screen,force=True,base_pool=None):
             r['confirmed']=False
             r['flow_state']='日线或市值待补齐'
         screen.apply_selection(r,day)
-    flow_history.progress='核对 Tushare 筹码分布（cyq_perf）…'
+    flow_history.set_progress('核对 Tushare 筹码分布（cyq_perf）…', 80)
     cyq_map,cyq_day=load_cyq_perf(days,force=False)
     for c,r in rows.items():
         apply_chip_metrics(r,cyq_map.get(c),cyq_day)
@@ -439,7 +439,7 @@ def build(screen,force=True,base_pool=None):
     prior={r['code']:r['risks'] for k in ('rows','rows3','buy1','buy3','selected')
            for r in previous.get(k,[]) if r.get('risks')}
     candidates={c:r['name'] for c,r in rows.items() if (r['pick'] and r['confirmed']) or c in pool}
-    flow_history.progress='复核风险公告（Tushare 减持/解禁 + 公告）及历史入选股…'
+    flow_history.set_progress('复核风险公告（Tushare 减持/解禁 + 公告）及历史入选股…', 90)
     risks=screen.stock_risks.screen_risks(candidates,now.date(),fallback=prior)
     for c,r in rows.items():
         r['risks']=risks.get(c,prior.get(c,[]))

@@ -73,6 +73,11 @@
 #stocks-view button[aria-pressed=true],#stock-update{background:var(--accent);color:var(--bg);font-weight:600}
 #stocks-view th:not([aria-sort]) button:after{content:" ⇅";color:var(--muted)}
 #stock-meta{margin:12px 0;color:var(--muted);font-size:13px}
+#stock-progress-wrap{margin:0 0 14px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+#stock-progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13px;margin-bottom:8px}
+#stock-progress-head b{color:var(--accent);font-variant-numeric:tabular-nums}
+#stock-progress-track{height:10px;border-radius:999px;background:#10202a;overflow:hidden;border:1px solid #29414e}
+#stock-progress-fill{height:100%;width:0%;background:linear-gradient(90deg,#3dd9c0,#73dfc9);border-radius:999px;transition:width .35s ease}
 .condition-alert{margin:0 0 14px;padding:12px 16px;background:#123232;border:1px solid #36776e;border-radius:10px}
 .condition-alert button{color:var(--accent);background:transparent;border:0;padding:0;font-weight:600;text-align:left}
 .condition-alert p{margin-top:5px;font-size:13px}
@@ -89,6 +94,10 @@
 <header><div><h1>钱+体态选妃</h1><p><a href="https://tushare.pro/document/2?doc_id=170" target="_blank" rel="noopener">Tushare MCP</a> · <span id="stock-period">1 日主买前 500</span></p></div>
 <button type="button" id="stock-update" title="同时更新 1 日榜、3 日榜和所有历史入选股">刷新四榜与入选</button></header>
 <p id="stock-meta" role="status"></p>
+<div id="stock-progress-wrap" hidden>
+<div id="stock-progress-head"><span id="stock-progress-text">正在准备扫描…</span><b id="stock-progress-pct">0%</b></div>
+<div id="stock-progress-track"><div id="stock-progress-fill"></div></div>
+</div>
 <details id="flow-key"><summary>查看四榜口径与入选规则 · 资金同向、温和放量、分时重心上移</summary>
 <p>主买为小、中、大、特大四档买入金额合计。主力净额为大单和特大单买卖差额，主买净额采用 Tushare 的主动买卖净额。金额单位为亿元，3 日累计按最近三个交易日的可用数据计算。资金背离仅作风险提示，无法单凭这些指标判断交易者身份或意图。</p>
 <p>1 日、3 日主力净额与主买净额均须为正，两周期股价均须上涨。任一周期主买前 500 但主力净流出，或主力净流入而同期股价未涨，均暂不新选。近 3 日日均量、日均成交额均须为此前 5 日的 1.05 至 1.80 倍，至少两天高于此前 5 日均量，且近 3 日每天成交量均低于各自前 5 日均量的 2 倍。</p>
@@ -147,7 +156,7 @@
 <p><b>整理突破</b>　检查杯柄、牛旗、箱体、三角形、上升楔形、VCP 波动收敛和倍量突破平台。杯深 10%–33%，柄部回撤 5%–10%。箱体和三角形按 10、15、20、30 日区间分段比较高低点。</p>
 <p><b>量价与均线</b>　检查地量见地价后放量、5–10 根温和放量小阳线、量价齐升、缩量回踩、放量后缩量不破低、老鸭头、一阳穿三线、N 字起步、N 字涨停、涨停回马枪和涨停板突破。放量后缩量不破低要求 2–3 日前出现放量上涨阳线（涨幅 ≥ 3% 且成交量 ≥ 前 5 日均量的 1.8 倍），随后成交量逐日递减至放量日的 70% 以下，且期间未创近 10 日新低、回踩不破放量日低点下方 2.5%。涨停按板块常规幅度及收盘封板近似识别，特殊交易日可能有偏差。</p>
 <p><b>量价齐升与涨幅未透支</b>　遴选时强制核验短线涨幅未透支：若 <b>3 日涨幅 ≥ 15%</b>、<b>一周涨幅 ≥ 20%</b>、<b>两周涨幅 ≥ 28%</b>、<b>收盘偏离 MA20 ≥ 18%</b>，或<b>单日急拉 ≥ 9.5% 且一周涨 ≥ 12%</b>，均判定为涨幅透支不予入选。同时新增正向形态<b>「量价齐升(未透支)」</b>（近 3 日稳步收涨 1.5%–15% 且站上 MA5/10/20、近 3 日均量较前 5 日温和放大 1.1–2.2 倍、上涨日均量大于下跌日均量、周涨 &lt; 15% / 两周涨 &lt; 22% / 月涨 &lt; 25% / 乖离 MA20 ≤ 12%），命中标的在入选列表中优先靠前展示。</p>
-<p><b>远离套牢盘与减持/解禁排除（Tushare）</b>　基于 Tushare <code>cyq_perf</code> 计算上方套牢盘比例（100% - 获利盘）与距上方筹码压力位（平均成本/50%/85%/95%筹码峰）的距离：若上方套牢盘 ≥ 15% 且距压力位上涨空间 &lt; 12%，或重度套牢盘 ≥ 50% 且上涨空间 &lt; 18%，均视为靠近套牢盘直接排除；反之套牢盘 &lt; 15%（上方无压或距上沿 ≥ 8%）或距套牢区空间 ≥ 15% 标记为<b>「远离套牢盘」</b>并优先靠前排序。同时结合 Tushare <code>stk_holdertrade</code>（近 30 天减持公告）与 <code>share_float</code>（解禁日前后 30 天）及公告风控，自动剔除减持、解禁、ST、立案与行政处罚标的。</p>
+<p><b>远离套牢盘与减持/解禁排除（Tushare）</b>　基于 Tushare <code>cyq_perf</code> 计算上方套牢盘比例（100% - 获利盘）与距上方筹码压力位（平均成本/50%/85%/95%筹码峰）的距离：存在套牢盘（≥ 15%）时，只要距上方压力位空间 <b>&gt; 10%</b> 即可放行并标记为<b>「远离套牢盘」</b>；若上涨空间 ≤ 10% 则视为靠近套牢盘直接排除。同时结合 Tushare <code>stk_holdertrade</code>（近 30 天减持公告）与 <code>share_float</code>（解禁日前后 30 天）及公告风控，自动剔除减持、解禁、ST、立案与行政处罚标的。</p>
 <p><b>短线组合</b>　检查旭日东升、多方炮、红三兵、启明星、阳包阴、阳线确认的低位孕线及低位缩量孕线。低位缩量孕线要求近三年分位不超过 50% 且收盘不高于近 20 日最低收盘价的 1.15 倍，前一日收实体跌幅至少 2% 的阴线，当日收更小实体阴线（不超过前日实体的 65%）且不破前日最低价、高点与实体均在前日范围内，同时成交量较前日萎缩且不超过前 5 日均量的 85%。底背离、两周内单日涨超 5% 仅供对照，不影响入选。一周和两周按 5 和 10 个交易日计算。数据不足跳过对应条件，缺少当日日线不入选。技术形态不保证后续涨幅。</p>
 </details>
 <script>
@@ -155,6 +164,8 @@
   const panel = document.getElementById('stocks-view');
   const find = selector => panel.querySelector(selector);
   const update = find('#stock-update'), meta = find('#stock-meta'), search = find('input');
+  const progressWrap = find('#stock-progress-wrap'), progressText = find('#stock-progress-text');
+  const progressPct = find('#stock-progress-pct'), progressFill = find('#stock-progress-fill');
   const patternFilter = find('#pattern-filter');
   const exportButton = find('#stock-export'), exportFormat = find('#stock-format');
   let exportCodes = [];
@@ -637,7 +648,7 @@
             if (r.percentile_excluded) notes.push('已排除 · 三年分位 '+pct(r.percentile)+'，达到 80% 上限');
             if (r.chip_excluded && r.chip_risk) {
               const c=r.chip_risk;
-              notes.push('已排除 · 筹码套牢 '+pct(c.trapped)+'，距上方'+c.res_label+' '+money(c.resistance)+' 元仅 +'+pct(c.headroom)+' 空间（需 ≥ '+c.limit+'%）');
+              notes.push('已排除 · 筹码套牢 '+pct(c.trapped)+'，距上方'+c.res_label+' '+money(c.resistance)+' 元仅 +'+pct(c.headroom)+' 空间（需 > '+c.limit+'%）');
             }
             if (r.extended_excluded) {
               const high=money(r.high60);
@@ -743,7 +754,13 @@
     }
     loading=true;
     update.disabled=true;
-    if (force) meta.textContent='正在更新榜单并匹配条件…';
+    if (force) {
+      meta.textContent='正在更新榜单并匹配条件…';
+      progressWrap.hidden=false;
+      progressText.textContent='正在启动扫描任务…';
+      progressPct.textContent='0%';
+      progressFill.style.width='2%';
+    }
     else if (!rows.length) meta.textContent='正在加载榜单与日线…';
     let delay=60000;
     try {
@@ -755,10 +772,20 @@
       data=incoming;
       showConditionAlerts();
       showPeriod(false,JSON.stringify(previousProfiles)!==JSON.stringify(data.profiles));
+      progressWrap.hidden=!data.busy;
+      if (data.busy) {
+        const p=Number(data.progress_pct||0);
+        progressText.textContent=data.progress||'正在更新榜单并匹配条件…';
+        progressPct.textContent=p.toFixed(1)+'%';
+        progressFill.style.width=Math.max(2,Math.min(100,p))+'%';
+        delay=1500;
+      } else if (data.profiling) {
+        delay=2500;
+      }
       update.disabled=data.busy;
-      if (data.busy || data.profiling) delay=2500;
     } catch {
       meta.textContent='暂时无法连接个股服务，请检查本地看板。';
+      progressWrap.hidden=true;
       update.disabled=false;
     } finally {
       loading=false;

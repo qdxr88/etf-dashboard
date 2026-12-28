@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from ts_funds import funds,trend,center,assess
 
 class TestFunds(unittest.TestCase):
@@ -57,14 +57,14 @@ class TestFunds(unittest.TestCase):
 
     def test_far_from_trapped_chips(self):
         from ts_funds import apply_chip_metrics
-        # 1) Trapped 25% with only +6% headroom -> excluded (too close to trapped chips)
+        # 1) Trapped 25% with only +10% headroom (not > 10%) -> excluded
         r1 = dict(price=10.0)
-        apply_chip_metrics(r1, dict(winner_rate=75.0, weight_avg=9.5, cost_85pct=10.6), '20261225')
+        apply_chip_metrics(r1, dict(winner_rate=75.0, weight_avg=9.5, cost_85pct=11.0), '20261225')
         self.assertIsNotNone(r1['chip_risk'])
         self.assertFalse(r1['chip_clear'])
-        # 2) Trapped 30% but headroom +20% -> far from trapped chips, preferred
+        # 2) Heavy trapped 90% but headroom +13.6% (> 10%) -> allowed & chip_clear
         r2 = dict(price=10.0)
-        apply_chip_metrics(r2, dict(winner_rate=70.0, weight_avg=12.0, cost_85pct=13.5), '20261225')
+        apply_chip_metrics(r2, dict(winner_rate=10.0, weight_avg=11.36, cost_85pct=13.5), '20261225')
         self.assertIsNone(r2['chip_risk'])
         self.assertTrue(r2['chip_clear'])
         # 3) Very light overhead chips (winner_rate 92%, headroom +10%) -> far from trapped chips

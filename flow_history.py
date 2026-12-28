@@ -9,7 +9,15 @@ import requests
 
 ROOT = Path(__file__).resolve().parent / ".sx-cache" / "stocks" / "flow"
 progress = ""
+progress_pct = 0.0
 RANK_LIMIT = 500
+
+
+def set_progress(text, pct=None):
+    global progress, progress_pct
+    progress = text
+    if pct is not None:
+        progress_pct = max(0.0, min(100.0, float(pct)))
 
 
 def post(endpoint, params):
