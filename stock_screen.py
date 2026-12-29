@@ -18,7 +18,7 @@ import flow_history
 import eastmoney_flow
 import ths_flow
 import stock_risks
-from stock_patterns import BOTTOM_START, VOL_PRICE_HEALTHY, match_patterns, should_retain_watch, watch_pool_limit
+from stock_patterns import BOTTOM_START, BOTTOM_VOL_FLAT, DEEP_DROP_SPACE, LOW_TEST_DIGEST, VOL_PRICE_HEALTHY, match_patterns, should_retain_watch, watch_pool_limit
 from divergence import divergence
 from etf_analysis import CHINA_TIME, macd_lines, tencent_daily
 
@@ -31,9 +31,10 @@ profile_lock = Lock()
 profile_attempt = 0
 RANK_LIMIT = flow_history.RANK_LIMIT
 MONTH_GAIN_LIMIT = 20
-MIN_MARKET_CAP = 50
-MIN_FLOAT_CAP = 50
-MAX_MARKET_CAP = 3000
+THREE_DAY_GAIN_LIMIT = 20
+MIN_MARKET_CAP = 30
+MIN_FLOAT_CAP = 30
+MAX_MARKET_CAP = 5000
 lock = Lock()
 error = ""
 last_attempt = 0
@@ -330,6 +331,8 @@ def signals(bars, volume, code):
     result["double_top"] = recent_double_top(bars)
     if (result["volume_ratio"] or 0) >= 3:
         result["overhead_zone"] = overhead_zone(bars, volume)
+    if len(df) >= 4:
+        result["ret3"] = 100 * (price / close.iloc[-4] - 1)
     if len(df) >= 6:
         result["week"] = 100 * (price / close.iloc[-6] - 1)
     if len(df) >= 7:
@@ -381,8 +384,21 @@ def high_upper_shadow(row):
                 shadow >= max(.04 * top, 2 * body, .5 * (high - low)) - 1e-10)
 
 
+def is_low_position(row):
+    """True when stock is explicitly in a low historical zone without prior run-up."""
+    pct = row.get("percentile")
+    if pct is None or pct > 35 + 1e-10:
+        return False
+    g20 = row.get("gain20")
+    g60 = row.get("gain60")
+    return (g20 is None or g20 <= 10 + 1e-10) and (g60 is None or g60 <= 15 + 1e-10)
+
+
 def heavy_vol_shadow(row):
-    """Huge volume (>= 3x 5-day average) with a prominent upper shadow regardless of prior gain."""
+    """Huge volume (>= 3x 5-day average) with a prominent upper shadow at mid/high positions.
+    Exempts low-position stocks where heavy volume + upper shadow releases trapped-chip pressure."""
+    if is_low_position(row):
+        return False
     if (row.get("volume_ratio") or 0) < 3 - 1e-10:
         return False
     high, low, opening, price = row.get("high"), row.get("low"), row.get("opening"), row.get("price")
@@ -406,11 +422,13 @@ def apply_selection(row, day):
                                 and (row.get("macd_contraction") or 0) >= 50 - 1e-10)
     row["shadow_excluded"] = bool(row["patterns"] and high_upper_shadow(row))
     row["vol_shadow_excluded"] = bool(row["patterns"] and heavy_vol_shadow(row))
+    row["surge3_excluded"] = bool(row["patterns"] and (row.get("ret3") or 0) >= THREE_DAY_GAIN_LIMIT - 1e-10)
     row["month_excluded"] = bool(row["patterns"] and row.get("gain20", 0) >= MONTH_GAIN_LIMIT - 1e-10)
-    row["overhead_excluded"] = bool(row["patterns"] and row.get("overhead_zone")
+    low_digest = is_low_position(row) and (LOW_TEST_DIGEST in row["patterns"] or BOTTOM_VOL_FLAT in row["patterns"])
+    row["overhead_excluded"] = bool(row["patterns"] and not low_digest and row.get("overhead_zone")
                                     and (row.get("volume_ratio") or 0) >= 3)
     row["special_high_excluded"] = bool(row["patterns"] and row.get("special_high"))
-    row["double_top_excluded"] = bool(row["patterns"] and row.get("double_top"))
+    row["double_top_excluded"] = bool(row["patterns"] and not low_digest and row.get("double_top"))
     row["extended_excluded"] = bool(row["patterns"] and row.get("gain60", 0) >= 50 - 1e-10
                                     and row["price"] >= .90 * row["high60"])
     row["percentile_excluded"] = bool(row["patterns"] and row.get("percentile", 0) >= 80)
@@ -424,7 +442,7 @@ def apply_selection(row, day):
     row["risk_excluded"] = bool(row["patterns"] and (row.get("risks") or row["st_excluded"]))
     row["excluded"] = (row["volume_excluded"] or row["turnover_excluded"]
                        or row["macd_excluded"] or row["shadow_excluded"] or row["vol_shadow_excluded"]
-                       or row["month_excluded"] or row["overhead_excluded"]
+                       or row["surge3_excluded"] or row["month_excluded"] or row["overhead_excluded"]
                        or row["special_high_excluded"] or row["double_top_excluded"]
                        or row["extended_excluded"] or row["percentile_excluded"]
                        or row["chip_excluded"] or row["float_cap_excluded"]

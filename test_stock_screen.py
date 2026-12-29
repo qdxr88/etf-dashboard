@@ -158,8 +158,8 @@ class StockScreenTest(unittest.TestCase):
         self.assertIsNone(screen([28]*14 + [31.31, 28, 31, 28, 31])["special_high"])
 
     def test_overhead_zone_and_excess_volume(self):
-        # Historical range at 8.30–9.20, followed by a drop and a rebound.
-        prices = [12]*60 + [8.30, 9.20]*20 + [7.04]*11 + [6.84]*9 + [8.21]
+        # Historical range at 8.30–9.20, followed by a drop and a gradual rebound (<15% in 3d).
+        prices = [12]*60 + [8.30, 9.20]*20 + [7.04]*11 + [6.84]*6 + [7.40, 7.60, 7.80, 8.21]
         for last_volume in (299, 300):
             row = screen(prices, [100]*120+[last_volume])
             row.update(code="300340", patterns=["涨停板突破"], rank=1, flow=1)
@@ -182,12 +182,21 @@ class StockScreenTest(unittest.TestCase):
         self.assertIsNone(row["overhead_zone"])
 
     def test_monthly_limit_boundary_and_short_history(self):
-        for closes, excluded in [([100]*20+[120], True), ([100]*20+[119.99], False),
-                                 ([100]*19+[140], False)]:
+        gradual = lambda target: [100 + (target - 100) * i / 20 for i in range(21)]
+        for closes, excluded in [(gradual(120), True), (gradual(119.99), False),
+                                 ([100 + i * 0.5 for i in range(20)], False)]:
             row = screen(closes)
             row["patterns"] = ["金叉起步"]
             apply_selection(row, row["date"])
             self.assertEqual(row["month_excluded"], excluded)
+            self.assertEqual(row["pick"], not excluded)
+
+    def test_three_day_surge_exclusion(self):
+        # Modeled on 002645 华宏科技: +23% in 3 days while 20-day gain < 20% -> must be excluded
+        for ret3, excluded in [(20.0, True), (23.06, True), (19.99, False)]:
+            row = dict(date="2026-12-28", patterns=["上升三角形"], gain20=16.0, ret3=ret3)
+            apply_selection(row, row["date"])
+            self.assertEqual(row["surge3_excluded"], excluded)
             self.assertEqual(row["pick"], not excluded)
 
     def test_monthly_limit_despite_last_day_decline(self):
@@ -239,6 +248,12 @@ class StockScreenTest(unittest.TestCase):
                 apply_selection(r, r["date"])
                 self.assertFalse(r["vol_shadow_excluded"])
                 self.assertTrue(r["pick"])
+
+        # Low-position exemption: percentile <= 35%, gain20 <= 10%, gain60 <= 15% -> NOT excluded
+        low_row = dict(base, percentile=10.0, gain20=-5.0, gain60=-20.0)
+        apply_selection(low_row, low_row["date"])
+        self.assertFalse(low_row["vol_shadow_excluded"])
+        self.assertTrue(low_row["pick"])
 
     def test_backtest_archive_immutable_and_15_day_limit(self):
         import selection_backtest as sb
@@ -332,7 +347,7 @@ class StockScreenTest(unittest.TestCase):
         for close, volume, excluded in [(120, 300, True), (120, 299, False),
                                         (119.99, 300, False), (125, 500, True)]:
             with self.subTest(close=close, volume=volume):
-                row = screen([130]*10+[100]*10+[close], [80, 120, 100, 100, 100, volume])
+                row = screen([130]*10+[100]+[112]*9+[close], [80, 120, 100, 100, 100, volume])
                 row.update(code="600123", flow=4, rank=1, patterns=["红三兵"])
                 apply_selection(row, row["date"])
                 self.assertEqual(row["volume_ratio"], volume/100)
@@ -342,9 +357,9 @@ class StockScreenTest(unittest.TestCase):
                 self.assertEqual(len(selected_rows([row], [row])), int(not excluded))
 
     def test_exclusion_requires_complete_data(self):
-        for row in (screen([100]*10+[125], [100]*4+[400]),
-                    screen([100]*10+[125], [100, 0, 100, 100, 100, 400]),
-                    screen([100]*9+[125], [100]*5+[400])):
+        for row in (screen([100]+[112]*9+[125], [100]*4+[400]),
+                    screen([100]+[112]*9+[125], [100, 0, 100, 100, 100, 400]),
+                    screen([100]+[112]*8+[125], [100]*5+[400])):
             row["patterns"] = ["红三兵"]
             apply_selection(row, row["date"])
             self.assertTrue(row["pick"])
@@ -539,14 +554,22 @@ class StockScreenTest(unittest.TestCase):
         text_far = "减持期间2027年2月10日～2027年5月9日，计划减持比例不超过：2%。"
         self.assertEqual(stock_risks.evaluate_stock("600001", "示例", [plan], today, fetch_content=lambda c, n: text_far), [])
 
-        # Already expired reduction window -> not excluded
-        text_expired = "减持期间2026年9月24日～2026年12月22日，计划减持比例不超过：1%。"
-        self.assertEqual(stock_risks.evaluate_stock("603200", "上海洗霸", [plan], today, fetch_content=lambda c, n: text_expired), [])
+        # Reduction ended within past 30 days -> still excluded (+/-30d rule)
+        plan_sep = dict(day="2026-09-01", title="关于控股股东减持股份的预披露公告", id="AN1b")
+        text_recent_end = "减持期间2026年9月24日～2026年12月22日，计划减持比例不超过：1%。"
+        self.assertEqual(len(stock_risks.evaluate_stock("603200", "上海洗霸", [plan_sep], today, fetch_content=lambda c, n: text_recent_end)), 1)
 
-        # Small reduction (< 1%) with 90-day regulatory boilerplate (1%/2%) -> not excluded
+        # Reduction ended more than 30 days ago -> not excluded
+        plan_aug = dict(day="2026-08-01", title="关于控股股东减持股份的预披露公告", id="AN1c")
+        text_expired = "减持期间2026年8月20日～2026年11月20日，计划减持比例不超过：1%。"
+        self.assertEqual(stock_risks.evaluate_stock("603200", "上海洗霸", [plan_aug], today, fetch_content=lambda c, n: text_expired), [])
+
+        # Reduction >= 0.5% active within +/-30d -> excluded; tiny reduction (< 0.5%) -> ignored
         text_small = ("计划减持比例不超过：0.50%，减持期间2026年11月5日至2027年2月4日。"
                       "采取集中竞价交易方式减持的，在任意连续90个自然日内，减持股份的总数不超过公司总股本的1%。")
-        self.assertEqual(stock_risks.evaluate_stock("600002", "小额减持", [plan], today, fetch_content=lambda c, n: text_small), [])
+        self.assertEqual(len(stock_risks.evaluate_stock("600002", "小额减持", [plan], today, fetch_content=lambda c, n: text_small)), 1)
+        text_tiny = "计划减持比例不超过：0.20%，减持期间2026年11月5日至2027年2月4日。"
+        self.assertEqual(stock_risks.evaluate_stock("600002", "零星减持", [plan], today, fetch_content=lambda c, n: text_tiny), [])
 
         # Relative window (BJ format)
         bj_plan = dict(day="2026-10-30", title="持股5%以上股东拟减持股份的预披露公告", id="AN2")
@@ -681,16 +704,16 @@ class StockScreenTest(unittest.TestCase):
 
     def test_market_cap_floor(self):
         for cap, float_cap, picked in [
-            (49.99, 49.99, False), (80.0, 49.99, False), (50.0, 50.0, True),
-            (120.5, 90.0, True), (2999.99, 2000.0, True), (3000.0, 2500.0, False),
-            (5000.0, 5000.0, False), (None, None, True),
+            (29.99, 29.99, False), (80.0, 29.99, False), (30.0, 30.0, True),
+            (45.0, 38.0, True), (120.5, 90.0, True), (4999.99, 2000.0, True),
+            (5000.0, 2500.0, False), (6000.0, 5000.0, False), (None, None, True),
         ]:
             with self.subTest(cap=cap, float_cap=float_cap):
                 row = dict(code="603138", date="2026-12-25", patterns=["阳包阴"],
                            rank=1, flow=1, cap=cap, float_cap=float_cap)
                 apply_selection(row, row["date"])
                 self.assertEqual(row["pick"], picked)
-                self.assertEqual(row["float_cap_excluded"], float_cap is not None and float_cap < 50)
+                self.assertEqual(row["float_cap_excluded"], float_cap is not None and float_cap < 30)
 
     def test_volume_surge_shrinking_hold(self):
         # Modeled on 603906 (2026-12-22 surge + 12-23 & 12-24 shrinking volume holding base)

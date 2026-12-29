@@ -210,14 +210,14 @@ def margin_summary(day, codes=None):
     return summary
 
 
-def _tencent_intraday(code, day, now):
+def _tencent_mkline(code, freq, count, day):
     symbol = ("sh" if code.startswith("5") else "sz") + code
-    r = requests.get(
+    r = _DIRECT.get(
         "https://ifzq.gtimg.cn/appstock/app/kline/mkline",
-        params={"param": f"{symbol},m5,,60"}, timeout=(5, 10),
+        params={"param": f"{symbol},{freq},,{count}"}, timeout=(5, 10),
     )
     r.raise_for_status()
-    raw = (r.json().get("data") or {}).get(symbol, {}).get("m5", [])
+    raw = (r.json().get("data") or {}).get(symbol, {}).get(freq, [])
     frame = pd.DataFrame([(row[0], row[1], row[2], row[5]) for row in raw if len(row) >= 6],
                          columns=["time", "open", "close", "vol"])
     if frame.empty:
@@ -226,9 +226,16 @@ def _tencent_intraday(code, day, now):
     for col in ("open", "close", "vol"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     frame = frame.dropna().sort_values("time").drop_duplicates("time", keep="last")
-    frame = frame[(frame.time.dt.date == day) & (frame.close > 0)]
+    frame = frame[(frame.time.dt.date <= day) & (frame.close > 0)]
     frame["vol"] = frame["vol"] * 100.0  # 腾讯分钟成交量单位为手，换算为股与 stk_mins 对齐
     return frame
+
+
+def _tencent_intraday(code, day, now):
+    m5 = _tencent_mkline(code, "m5", 320, day)
+    m30 = _tencent_mkline(code, "m30", 320, day)
+    m60 = _tencent_mkline(code, "m60", 320, day)
+    return m5, m30, m60
 
 
 def snapshot(day,codes=None):
@@ -266,7 +273,7 @@ def snapshot(day,codes=None):
             try:
                 return code, _tencent_intraday(code, day, now)
             except Exception:
-                return code, pd.DataFrame()
+                return code, (pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
         with ThreadPoolExecutor(8) as pool:
             fallbacks = dict(pool.map(fetch_fb, missing_codes))
     for code in codes:
@@ -300,20 +307,39 @@ def snapshot(day,codes=None):
             current = grouped.agg({"close":"last","vol":"sum"})[grouped.size()==5].reset_index()
             b = pd.concat([b[b.time < pd.Timestamp(day)],current],ignore_index=True)
         else:
-            fallback = fallbacks.get(code, pd.DataFrame())
-            if not fallback.empty:
-                last = fallback.iloc[-1]
-                stamp = min(last.time.to_pydatetime(), now)
-                if not final_daily:
-                    quotes[code] = (stamp, float(last.close))
-                    d = d[d.日期.dt.date < day].copy()
-                    d.loc[len(d)+10000] = [pd.Timestamp(day), float(fallback.iloc[0].open), float(last.close)]
-                current = fallback[fallback.time <= now][["time", "close", "vol"]]
-                if not current.empty:
-                    b = pd.concat([b[b.time < pd.Timestamp(day)], current], ignore_index=True)
+            fb_m5, fb_m30, fb_m60 = fallbacks.get(code, (pd.DataFrame(), pd.DataFrame(), pd.DataFrame()))
+            if not fb_m5.empty:
+                today_m5 = fb_m5[fb_m5.time.dt.date == day]
+                if not today_m5.empty:
+                    last = today_m5.iloc[-1]
+                    stamp = min(last.time.to_pydatetime(), now)
+                    if not final_daily:
+                        quotes[code] = (stamp, float(last.close))
+                        d = d[d.日期.dt.date < day].copy()
+                        d.loc[len(d)+10000] = [pd.Timestamp(day), float(today_m5.iloc[0].open), float(last.close)]
+                # Keep full ~7-day m5 history when stk_mins is unavailable so volume ratio & 3d trend work
+                fb_valid = fb_m5[fb_m5.time <= now][["time", "close", "vol"]].copy()
+                if not fb_valid.empty:
+                    fac = fb_valid.time.dt.strftime("%Y%m%d").map(f).ffill().bfill()
+                    if fac.notna().all() and f.iloc[-1] > 0:
+                        fb_valid["close"] = fb_valid["close"] * fac / f.iloc[-1]
+                    if b.empty:
+                        b = fb_valid
+                    else:
+                        b = pd.concat([b[b.time < pd.Timestamp(day)], fb_valid[fb_valid.time.dt.date == day]], ignore_index=True)
+            for label, fb_df in (("m30", fb_m30), ("m60", fb_m60)):
+                if not fb_df.empty:
+                    sub = fb_df[fb_df.time <= now].copy()
+                    if not sub.empty:
+                        fac = sub.time.dt.strftime("%Y%m%d").map(f).ffill().bfill()
+                        if fac.notna().all() and f.iloc[-1] > 0:
+                            sub["close"] = sub["close"] * fac / f.iloc[-1]
+                        b.attrs[label] = list(zip(sub["time"].tolist(), sub["close"].astype(float).tolist()))
         daily[code] = d
+        attrs = dict(b.attrs)
         b = b.sort_values("time").rename(columns={"vol":"volume"})
         b["day"] = b.time.dt.date
+        b.attrs.update(attrs)
         bars[code] = b
     if not quotes and e.in_trading_session(datetime.now(e.CHINA_TIME)):
         raise RuntimeError("无盘中数据")

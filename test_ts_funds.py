@@ -31,7 +31,7 @@ class TestFunds(unittest.TestCase):
         self.assertTrue(r['confirmed'])
         for changes in [dict(main1=-1),dict(main3=-1),dict(ret1=0),dict(ret3=-1),
                         dict(active3=-1),dict(shift=None),dict(shift=-1),dict(active1=-1),dict(volume_ok=False),
-                        dict(ret3=15.5),dict(week=21.0),dict(gain=29.0),dict(bias20=18.5),dict(ret1=9.8,week=13.0)]:
+                        dict(ret3=20.5),dict(week=21.0),dict(gain=29.0),dict(bias20=18.5),dict(ret1=9.8,week=13.0)]:
             case=dict(r,**changes)
             assess(case)
             self.assertFalse(case['confirmed'],changes)
@@ -72,3 +72,47 @@ class TestFunds(unittest.TestCase):
         apply_chip_metrics(r3, dict(winner_rate=92.0, weight_avg=9.0, cost_95pct=11.0), '20261225')
         self.assertIsNone(r3['chip_risk'])
         self.assertTrue(r3['chip_clear'])
+
+    def test_low_position_test_and_digest_strategy(self):
+        from ts_funds import assess, apply_chip_metrics
+        from stock_patterns import LOW_TEST_DIGEST
+        # Modeled on 688382 益方生物-U on 2026-12-28: low percentile, huge vol, gap-up pullback digesting trapped zone
+        r = dict(
+            lists=['main1', 'main3'], patterns=[LOW_TEST_DIGEST],
+            percentile=1.03, gain20=-11.0, gain60=-41.0, price=10.42,
+            main1=0.22, active1=0.08, main3=0.19, active3=-0.02,
+            ret1=2.56, ret3=-0.76, vol_step=1.72, amt_step=1.65, peak_vol=3.19,
+            volume_ok=False, volume_note='单日突放量', shift=-1.2,
+        )
+        apply_chip_metrics(r, dict(winner_rate=22.39, weight_avg=11.84, cost_50pct=10.8, cost_85pct=12.8, cost_95pct=16.0), '20261228')
+        self.assertIsNone(r['chip_risk'])
+        assess(r)
+        self.assertTrue(r['confirmed'])
+        self.assertEqual(r['flow_state'], '低位放量消化套牢')
+        # If daily net flow is negative, still blocked
+        r_bad = dict(r, main1=-0.1)
+        assess(r_bad)
+        self.assertFalse(r_bad['confirmed'])
+
+    def test_deep_drop_rebound_space_strategy(self):
+        from ts_funds import assess, apply_chip_metrics
+        from stock_patterns import DEEP_DROP_SPACE
+        # Modeled on 688041 海光信息: sharp drop far below trapped chips (+24.5% headroom), main1 > 0
+        r = dict(
+            lists=['main1'], patterns=[DEEP_DROP_SPACE],
+            percentile=33.1, gain20=-11.8, gain60=-26.8, bias20=-9.67, price=176.11,
+            main1=0.24, active1=-0.15, main3=-1.2, active3=-2.0,
+            ret1=-2.7, ret3=-2.7, vol_step=0.8, amt_step=0.78, peak_vol=0.9,
+            volume_ok=False, volume_note='量额未温和放大', shift=-0.5,
+        )
+        apply_chip_metrics(r, dict(winner_rate=14.85, weight_avg=219.21, cost_50pct=198.0, cost_85pct=281.6, cost_95pct=352.0), '20261228')
+        self.assertIn(DEEP_DROP_SPACE, r['patterns'])
+        self.assertTrue(r['chip_clear'])
+        self.assertIsNone(r['chip_risk'])
+        assess(r)
+        self.assertTrue(r['confirmed'])
+        self.assertEqual(r['flow_state'], '超跌低吸 · 空间充裕')
+        # If chip headroom is too tight (<15%), DEEP_DROP_SPACE is revoked
+        r_tight = dict(r, patterns=[DEEP_DROP_SPACE], price=205.0)
+        apply_chip_metrics(r_tight, dict(winner_rate=25.0, weight_avg=219.21, cost_50pct=210.0, cost_85pct=281.6, cost_95pct=352.0), '20261228')
+        self.assertNotIn(DEEP_DROP_SPACE, r_tight['patterns'])

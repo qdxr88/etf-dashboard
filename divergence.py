@@ -42,9 +42,15 @@ def dashboard_signals(daily, frame, now):
         completed.index = index.get_level_values(0)+pd.to_timedelta(570+slot+90*(slot>120),unit="min")
         return completed
     signals = []
-    for prices in (complete(30),complete(60),d):
-        if len(prices)<41:
-            signals.append((None,"数据不足"))
+    for period, prices in ((30, complete(30)), (60, complete(60)), (0, d)):
+        if period and len(prices) < 41 and f"m{period}" in frame.attrs:
+            raw_fb = frame.attrs[f"m{period}"]
+            fb = pd.Series([v for _, v in raw_fb], index=pd.DatetimeIndex([t for t, _ in raw_fb])).sort_index()
+            fb = fb[fb.index <= cutoff]
+            if len(fb) > len(prices):
+                prices = fb
+        if len(prices) < 41:
+            signals.append((None, "数据不足"))
         else:
-            signals.append((int(divergence(prices).iloc[-1]),prices.index[-1].strftime("%m-%d %H:%M" if prices is not d else "%Y-%m-%d")))
+            signals.append((int(divergence(prices).iloc[-1]), prices.index[-1].strftime("%m-%d %H:%M" if period else "%Y-%m-%d")))
     return signals

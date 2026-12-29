@@ -61,7 +61,8 @@ def _clean_float(value, digits=2):
 
 
 def _normalize_row(row: dict) -> dict:
-    code = str(row.get("code") or "").strip().zfill(6)
+    raw_code = str(row.get("code") or "").strip()
+    code = raw_code.zfill(6) if raw_code.isdigit() else raw_code.upper()
     flow = row.get("flow1") if row.get("flow1") is not None else row.get("flow")
     return {
         "code": code,
@@ -70,8 +71,11 @@ def _normalize_row(row: dict) -> dict:
         "entry_price": _clean_float(row.get("price"), 4),
         "cap": _clean_float(row.get("cap"), 2),
         "percentile": _clean_float(row.get("percentile"), 1),
-        "patterns": list(row.get("patterns") or []),
+        "patterns": list(row.get("patterns") or row.get("entry_patterns") or []),
         "retained": bool(row.get("retained", False)),
+        "watch_only": bool(row.get("watch_only", False)),
+        "entry_day": str(row.get("entry_day") or ""),
+        "day_ret": _clean_float(row.get("ret1"), 2),
         "periods": list(row.get("periods") or []),
         "flow": _clean_float(flow, 2),
         "bottom_alert": bool(row.get("bottom_alert", False)),
@@ -106,9 +110,7 @@ def archive_selection(source: str, report: dict):
     items = list(existing_items)
     added = 0
     for row in raw_rows:
-        # Skip pure observation-pool carryovers so each pick is tracked once from its actual trigger day.
-        if row.get("watch_only"):
-            continue
+        # Include ALL active pool stocks (both newly triggered and previously retained/watch_only).
         item = _normalize_row(row)
         if not item["code"] or item["code"] in seen:
             continue
@@ -232,21 +234,41 @@ def _fetch_prices_sxdata(codes: set, start_day: date, end_day: date, bars: dict)
 
 
 def _fetch_prices_tencent(codes: list, start_day: date, end_day: date, bars: dict):
-    """Fallback per-stock qfq daily fetch via Tencent."""
+    """Fallback per-stock qfq daily fetch via Tencent (supports A-shares and HK stocks)."""
     global progress
+    import requests
+    session = requests.Session()
+    session.trust_env = False
     done = 0
     total = len(codes)
+    # Include a few prior days before start_day so day_ret on start_day itself can be computed
+    fetch_start_str = (start_day - timedelta(days=10)).isoformat()
 
     def one(code):
+        result = {}
+        if str(code).upper().endswith(".HK"):
+            sym = "hk" + str(code)[:-3]
+            try:
+                r = session.get(f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={sym},day,,,120,qfq", timeout=10)
+                r.raise_for_status()
+                node = (r.json().get("data") or {}).get(sym) or {}
+                for row in (node.get("qfqday") or node.get("day") or []):
+                    if len(row) >= 5:
+                        d_iso = str(row[0])[:10]
+                        if d_iso >= fetch_start_str and d_iso <= end_day.isoformat():
+                            o, c, h, l = float(row[1]), float(row[2]), float(row[3]), float(row[4])
+                            if c > 0:
+                                result[d_iso] = [round(o, 4), round(h, 4), round(l, 4), round(c, 4)]
+            except Exception:
+                return code, {}
+            return code, result
         try:
             frame = tencent_daily(code, adjusted=True, cutoff=end_day)
         except Exception:
             return code, {}
-        result = {}
-        start_str = start_day.isoformat()
         for row in frame.itertuples(index=False):
             d_iso = row.日期.strftime("%Y-%m-%d")
-            if d_iso < start_str:
+            if d_iso < fetch_start_str:
                 continue
             result[d_iso] = [
                 round(float(row.开盘), 4),
@@ -268,30 +290,57 @@ def _fetch_prices_tencent(codes: list, start_day: date, end_day: date, bars: dic
 def refresh_preview(codes, today):
     import requests
     import market_mcp
-    quotes=market_mcp.realtime(codes,today) if market_mcp.configured() else {}
-    symbols = [('sh' if c.startswith('6') else 'sz' if c.startswith(('0','3')) else 'bj') + c
-               for c in sorted(set(codes)-quotes.keys()) if len(c) == 6 and c.isdigit()]
+    session = requests.Session()
+    session.trust_env = False
+    a_codes = {c for c in codes if len(c) == 6 and c.isdigit()}
+    quotes = market_mcp.realtime(a_codes, today) if market_mcp.configured() and a_codes else {}
+    remaining = sorted(set(codes) - quotes.keys())
+    sym_to_code = {}
+    symbols = []
+    for c in remaining:
+        if str(c).upper().endswith(".HK"):
+            sym = "hk" + c[:-3]
+        elif len(c) == 6 and c.isdigit():
+            sym = ("sh" if c.startswith("6") else "sz" if c.startswith(("0", "3")) else "bj") + c
+        else:
+            continue
+        sym_to_code[sym] = c
+        symbols.append(sym)
     def batch(group):
         try:
-            response = requests.get('https://qt.gtimg.cn/q=' + ','.join(group), timeout=8)
+            response = session.get("https://qt.gtimg.cn/q=" + ",".join(group), timeout=8)
             response.raise_for_status()
-            return response.content.decode('gbk', 'replace').split(';')
+            return response.content.decode("gbk", "replace").split(";")
         except requests.RequestException:
             return []
     with ThreadPoolExecutor(6) as pool:
         chunks = pool.map(batch, [symbols[i:i+50] for i in range(0, len(symbols), 50)])
-        rows = [line.split('~') for chunk in chunks for line in chunk]
-    for f in rows:
-        if len(f) <= 34 or f[2] not in codes or not f[30].startswith(today.strftime('%Y%m%d')):
+        lines = [line for chunk in chunks for line in chunk if "~" in line and "=" in line]
+    today_ymd = today.strftime("%Y%m%d")
+    today_slash = today.strftime("%Y/%m/%d")
+    for line in lines:
+        head, body = line.split("=", 1)
+        sym = head.strip()
+        if sym.startswith("v_"):
+            sym = sym[2:]
+        code = sym_to_code.get(sym)
+        if not code:
+            continue
+        f = body.strip().strip('"').split("~")
+        if len(f) <= 34:
+            continue
+        tstr = f[30]
+        if not (tstr.startswith(today_ymd) or tstr.startswith(today_slash)):
             continue
         try:
             price, prev, high, low = map(float, (f[3], f[4], f[33], f[34]))
+            hhmmss = tstr[11:19].replace(":", "") if "/" in tstr else tstr[8:14]
             if min(price, prev, high, low) > 0:
-                quotes[f[2]] = [price, prev, high, low, f[30][8:14]]
+                quotes[code] = [price, prev, high, low, hhmmss]
         except ValueError:
             continue
     if quotes:
-        _save_json(ARCHIVE_ROOT / 'preview.json', dict(day=today.isoformat(), quotes=quotes))
+        _save_json(ARCHIVE_ROOT / "preview.json", dict(day=today.isoformat(), quotes=quotes))
     return len(quotes)
 
 
@@ -321,19 +370,20 @@ def refresh_prices():
                 return
 
         if all_codes and min_day is not None:
+            fetch_from = min_day - timedelta(days=7)
             used_sx = False
             if _sxdata_available():
                 try:
-                    fetched = _fetch_prices_sxdata(all_codes, min_day, today, bars)
+                    fetched = _fetch_prices_sxdata(all_codes, fetch_from, today, bars)
                     used_sx = fetched > 0
                 except Exception:
                     used_sx = False
 
-            missing_codes = [c for c in sorted(all_codes) if not bars.get(c)]
+            missing_codes = [c for c in sorted(all_codes) if not bars.get(c) or str(c).upper().endswith(".HK")]
             if not used_sx:
                 missing_codes = sorted(all_codes)
             if missing_codes:
-                _fetch_prices_tencent(missing_codes, min_day, today, bars)
+                _fetch_prices_tencent(missing_codes, fetch_from, today, bars)
 
         latest_day = ""
         for series in bars.values():
@@ -396,6 +446,18 @@ def _evaluate_source(source: str, label: str, bars: dict, preview=None) -> dict:
                 if ep and ep > 0:
                     base_close = ep
 
+            # Compute daily % change on the archive day itself (T0 day_ret)
+            day_ret = item.get("day_ret")
+            prior_dates = sorted(d for d in series.keys() if d < day)
+            if base_bar and base_bar[3] > 0 and prior_dates:
+                prev_bar = series.get(prior_dates[-1])
+                if prev_bar and prev_bar[3] > 0:
+                    day_ret = round((base_bar[3] / prev_bar[3] - 1.0) * 100.0, 2)
+            elif day_ret is None and preview and preview.get("day") == day:
+                q_today = (preview.get("quotes") or {}).get(code)
+                if q_today and q_today[1] > 0:
+                    day_ret = round((q_today[0] / q_today[1] - 1.0) * 100.0, 2)
+
             future_dates = sorted(d for d in series.keys() if d > day)[:TRACK_DAYS]
             quote_time = None
             if not future_dates and preview and day == preview['base']:
@@ -436,7 +498,10 @@ def _evaluate_source(source: str, label: str, bars: dict, preview=None) -> dict:
                 "percentile": item["percentile"],
                 "patterns": item["patterns"],
                 "entry_price": item["entry_price"],
-                "retained": item["retained"],
+                "entry_day": item.get("entry_day") or day,
+                "retained": bool(item.get("retained") or item.get("watch_only")),
+                "watch_only": bool(item.get("watch_only")),
+                "day_ret": day_ret,
                 "flow": item["flow"],
                 "bottom_alert": item["bottom_alert"],
                 "d1": d_rets[0],
@@ -455,13 +520,18 @@ def _evaluate_source(source: str, label: str, bars: dict, preview=None) -> dict:
 
         max_tracked = max((r["days_tracked"] for r in batch_recs), default=0)
         batch_horizons = {f"d{k}": _horizon_stats([r[f"d{k}"] for r in batch_recs]) for k in range(1, TRACK_DAYS + 1)}
+        day_ret_stats = _horizon_stats([r["day_ret"] for r in batch_recs])
         mg = [r["max_gain"] for r in batch_recs if r["max_gain"] is not None]
         md = [r["max_dd"] for r in batch_recs if r["max_dd"] is not None]
+        retained_cnt = sum(1 for r in batch_recs if r["retained"])
         batches.append({
             "day": day,
             "updated": arch.get("updated", ""),
             "count": len(batch_recs),
+            "new_count": len(batch_recs) - retained_cnt,
+            "retained_count": retained_cnt,
             "tracked_days": max_tracked,
+            "day_ret": day_ret_stats,
             "horizons": batch_horizons,
             "max_gain_avg": round(mean(mg), 2) if mg else None,
             "max_dd_avg": round(mean(md), 2) if md else None,

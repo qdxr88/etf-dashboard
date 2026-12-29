@@ -127,25 +127,31 @@ def minute(code,day):
         return None
 
 
-OVEREXTEND_RET3 = 15.0
+OVEREXTEND_RET3 = 20.0
 OVEREXTEND_WEEK = 20.0
 OVEREXTEND_GAIN10 = 28.0
 OVEREXTEND_GAIN20 = 20.0
 OVEREXTEND_BIAS20 = 18.0
 
 
+def _is_low_position(r):
+    pct = r.get("percentile")
+    if pct is None or pct > 35.0 + 1e-10:
+        return False
+    g20 = r.get("gain20")
+    g60 = r.get("gain60")
+    return (g20 is None or g20 <= 10.0 + 1e-10) and (g60 is None or g60 <= 15.0 + 1e-10)
+
+
 def assess(r):
+    from stock_patterns import DEEP_DROP_SPACE, LOW_TEST_DIGEST
     notes=[]
     over=[]
-    for n in ('1','3'):
-        if 'buy'+n in r['lists'] and r['main'+n]<0:notes.append(n+'日主买高、主力流出')
-        if r['main'+n]>0 and r.get('ret'+n) is not None and r['ret'+n]<=0:
-            notes.append(n+'日主力流入、价格未涨')
-    if r['main1']<=0 or r['active1']<=0:notes.append('当日双净额未同正')
-    if r['main3']<=0 or r['active3']<=0:notes.append('三日双净额未同正')
-    if r.get('sessions',3)<3:notes.append('不足三日')
-    if not r['volume_ok']:notes.append(r['volume_note'])
-    if r.get('ret1') is None or r.get('ret3') is None:notes.append('价格待更新')
+    low_pos = _is_low_position(r)
+    pats = r.get('patterns') or []
+    is_low_digest = LOW_TEST_DIGEST in pats
+    is_deep_drop = DEEP_DROP_SPACE in pats
+
     # Check short-term gain overextension (股价涨幅透支拦截)
     ret1=r.get('ret1')
     ret3=r.get('ret3')
@@ -166,12 +172,46 @@ def assess(r):
     if ret1 is not None and week is not None and ret1>=9.5 and week>=12.0 and not over:
         over.append(f'单日急拉+{ret1:.1f}%透支')
     r['overextended']=bool(over)
+
+    # 超跌远离套牢盘博反弹专项放行通道:
+    # 连续大跌打出空间（距上方筹码压力位 >= 15%）且当日大资金开始左侧净流入（main1 > 0）
+    if is_deep_drop and (r.get('chip_headroom') is None or r.get('chip_headroom') >= 15.0):
+        if r['main1']<=0:notes.append('当日主力未净流入')
+        if over:notes.extend(over)
+        r['flow_state']=' · '.join(notes) or '超跌低吸 · 空间充裕'
+        r['confirmed']=not notes
+        return
+
+    # 低位放巨量试盘/高开低走消化套牢盘专项放行通道:
+    # 允许低位放巨量及高开低走带来的分时重心回落，只要求当日主力与主买双净额为正、当日收涨且未涨幅透支
+    if is_low_digest and low_pos:
+        if r['main1']<=0 or r['active1']<=0:notes.append('当日双净额未同正')
+        if ret1 is None:notes.append('价格待更新')
+        elif ret1<=0:notes.append('当日价格未涨')
+        if over:notes.extend(over)
+        r['flow_state']=' · '.join(notes) or '低位放量消化套牢'
+        r['confirmed']=not notes
+        return
+
+    for n in ('1','3'):
+        if 'buy'+n in r['lists'] and r['main'+n]<0:notes.append(n+'日主买高、主力流出')
+        if r['main'+n]>0 and r.get('ret'+n) is not None and r['ret'+n]<=0:
+            notes.append(n+'日主力流入、价格未涨')
+    if r['main1']<=0 or r['active1']<=0:notes.append('当日双净额未同正')
+    if r['main3']<=0 or r['active3']<=0:notes.append('三日双净额未同正')
+    if r.get('sessions',3)<3:notes.append('不足三日')
+    # 低位允许单日放巨量（不因 peak_vol >= 2 拦截，只要 3 日量额整体放大 >= 1.05）
+    low_heavy_ok = (low_pos and r.get('volume_note') == '单日突放量'
+                    and (r.get('vol_step') or 0) >= 1.05 and (r.get('amt_step') or 0) >= 1.05)
+    if not r['volume_ok'] and not low_heavy_ok:
+        notes.append(r['volume_note'])
+    if ret1 is None or ret3 is None:notes.append('价格待更新')
     if over:
         notes.extend(over)
     if not notes:
         if r.get('shift') is None:notes.append('分时待确认')
         elif r['shift']<=0:notes.append('分时重心未升')
-    r['flow_state']=' · '.join(notes) or '量价齐升 · 未透支'
+    r['flow_state']=' · '.join(notes) or ('低位放量共振' if low_heavy_ok else '量价齐升 · 未透支')
     r['confirmed']=not notes
 
 
@@ -355,8 +395,19 @@ def apply_chip_metrics(row, cyq, cyq_day=""):
 
     # 远离套牢盘判定与硬排除:
     # 1) 排除：存在套牢盘 (>= 15%) 且距上方压力位空间 <= 10%
-    # 2) 优选（chip_clear = 远离套牢盘）：套牢盘 < 15%（上方无压或距 95% 上沿 >= 8%），或距上方套牢压力位空间 > 10%
-    near_trap = trapped >= 15.0 and headroom is not None and headroom <= 10.0
+    #    特例：低位放量试盘/高开低走消化套牢盘（低位试盘消化）正在主动消化上方套牢区，只要距压力位 > 3% 则放行观察
+    # 2) 「超跌远离套牢」形态必须经筹码验证确有 >= 15% 反弹空间（且上方存在套牢盘 winner_rate <= 35%），否则撤销该形态
+    # 3) 优选（chip_clear = 远离套牢盘）：套牢盘 < 15%（上方无压或距 95% 上沿 >= 8%），或距上方套牢压力位空间 > 10%
+    from stock_patterns import BOTTOM_VOL_FLAT, CHANNEL_PULLBACK, DEEP_DROP_SPACE, LOW_TEST_DIGEST, PIVOT_LOW_BUY, TRENDLINE_SUPPORT
+    pats = row.get("patterns") or []
+    if DEEP_DROP_SPACE in pats:
+        if headroom is None or headroom < 15.0 - 1e-10 or row["winner_rate"] > 35.0 + 1e-10:
+            row["patterns"] = [p for p in pats if p != DEEP_DROP_SPACE]
+            pats = row["patterns"]
+    low_digest_exempt = ((LOW_TEST_DIGEST in pats or BOTTOM_VOL_FLAT in pats) and _is_low_position(row))
+    low_channel_exempt = ((CHANNEL_PULLBACK in pats and _is_low_position(row)) or PIVOT_LOW_BUY in pats or TRENDLINE_SUPPORT in pats)
+    min_room = 0.0 if low_digest_exempt else (5.0 if low_channel_exempt else 10.0)
+    near_trap = (not low_digest_exempt) and trapped >= 15.0 and headroom is not None and headroom <= min_room
     if near_trap:
         row["chip_risk"] = dict(
             trapped=trapped,
@@ -364,7 +415,7 @@ def apply_chip_metrics(row, cyq, cyq_day=""):
             resistance=row["chip_resistance"],
             res_label=res_label,
             headroom=headroom,
-            limit=10.0,
+            limit=min_room,
             date=row["chip_date"],
         )
         row["chip_clear"] = False
@@ -438,8 +489,18 @@ def build(screen,force=True,base_pool=None):
     cyq_map,cyq_day=load_cyq_perf(days,force=False)
     for c,r in rows.items():
         apply_chip_metrics(r,cyq_map.get(c),cyq_day)
-        assess(r)
+        if r.get('flow_state') != '日线或市值待补齐':
+            assess(r)
         screen.apply_selection(r,day)
+    # 低位放巨量豁免后可能产生新增「分时待确认」候选，补拉其分时成交重心
+    needed2=[c for c,r in rows.items() if r.get('flow_state')=='分时待确认']
+    if needed2:
+        flow_history.set_progress(f'补核 {len(needed2)} 只低位放量股分时成交重心…', 85)
+        with ThreadPoolExecutor(5) as workers:
+            for code,value in zip(needed2,workers.map(lambda c:minute(c,days[0]),needed2)):
+                rows[code]['shift']=value
+                assess(rows[code])
+                screen.apply_selection(rows[code],day)
     prior={r['code']:r['risks'] for k in ('rows','rows3','buy1','buy3','selected')
            for r in previous.get(k,[]) if r.get('risks')}
     candidates={c:r['name'] for c,r in rows.items() if (r['pick'] and r['confirmed']) or c in pool}

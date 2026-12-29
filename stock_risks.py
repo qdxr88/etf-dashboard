@@ -20,7 +20,7 @@ WATCH = re.compile(
     "司法冻结|轮候冻结|司法拍卖|业绩预亏|预亏|首亏|续亏"
 )
 
-REDUCTION_MIN_PCT = 1.0
+REDUCTION_MIN_PCT = 0.5
 REDUCTION_HORIZON_DAYS = 30
 REDUCTION_PLAN = re.compile(r"减持.*(?:预披露|计划)|拟减持")
 REDUCTION_IGNORE = re.compile(r"不减持|届满|完成|结果|终止|进展|实施情况|触及|权益变动|取消|撤销|未实施|回购股份")
@@ -323,15 +323,27 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
                               detail=f"{n['day']} {short}"))
             break
 
-    # 4. Shareholding reduction announcements within the past 30 days or active plans
+    # 4. Shareholding reduction: exclude within +/-30 days of reduction window [start, end] or notice/result date
+    past_window = today - timedelta(days=REDUCTION_HORIZON_DAYS)
+    horizon = today + timedelta(days=REDUCTION_HORIZON_DAYS)
+    terminated_days = [n["day"] for n in ordered if re.search(r"提前终止|取消|撤销", n["title"]) and "减持" in n["title"]]
+    latest_terminated = max(terminated_days, default="")
     done_red_days = [n["day"] for n in ordered if REDUCTION_DONE.search(n["title"])]
     latest_red_done = max(done_red_days, default="")
-    horizon = today + timedelta(days=REDUCTION_HORIZON_DAYS)
+    # If a reduction completed/result notice was issued within the past 30 days (not early-terminated), exclude it
+    recent_done = [
+        n for n in ordered
+        if REDUCTION_DONE.search(n["title"])
+        and not re.search(r"提前终止|取消|撤销|未实施", n["title"])
+        and 0 <= (today - date.fromisoformat(n["day"])).days <= REDUCTION_HORIZON_DAYS
+    ]
     for n in ordered:
         title = n["title"]
         if not REDUCTION_PLAN.search(title) or REDUCTION_IGNORE.search(title):
             continue
-        if n["day"] <= latest_red_done:
+        if n["day"] <= latest_terminated:
+            continue
+        if n["day"] <= latest_red_done and latest_red_done < str(past_window):
             continue
         notice_day = date.fromisoformat(n["day"])
         recent_notice = 0 <= (today - notice_day).days <= REDUCTION_HORIZON_DAYS
@@ -343,17 +355,21 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
             pct = parse_reduction_pct(text)
         except Exception:
             pass
-        if window and pct is not None:
+        if window:
             start, end = window
-            if end >= today and start <= horizon and (pct >= REDUCTION_MIN_PCT or recent_notice):
+            if end >= past_window and start <= horizon:
+                if pct is not None and pct < REDUCTION_MIN_PCT - 1e-10:
+                    continue
+                pct_val = pct or 0.0
+                pct_txt = f" {pct_val:g}%" if pct_val > 0 else ""
                 risks.append(dict(
-                    kind="大规模减持" if pct >= REDUCTION_MIN_PCT else "减持公告",
+                    kind="大规模减持" if pct_val >= 1.0 else "减持公告",
                     day=n["day"],
                     title=title,
                     pct=pct,
                     start=str(start),
                     end=str(end),
-                    detail=f"减持计划 {pct:g}%（{start} 至 {end}）",
+                    detail=f"减持计划{pct_txt}（{start} 至 {end}）",
                 ))
                 break
         elif recent_notice:
@@ -365,6 +381,15 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
                 detail=f"{n['day']} {short}",
             ))
             break
+    if recent_done and not any(r["kind"] in ("减持公告", "大规模减持") for r in risks):
+        n = recent_done[0]
+        short = n["title"].split(":", 1)[-1]
+        risks.append(dict(
+            kind="减持公告",
+            day=n["day"],
+            title=n["title"],
+            detail=f"{n['day']} {short}",
+        ))
 
     # 5. Restricted-share unlock: within +/-30 days of unlock listing date or unlock notice date
     unlock_notice_cutoff = str(today - timedelta(days=UNLOCK_WINDOW_DAYS + 35))
@@ -444,73 +469,117 @@ def _fmt_ymd(s):
 
 
 def tushare_reductions(today):
-    """Fetch A-share shareholding reduction announcements (stk_holdertrade, DE) within past 30 days."""
+    """Fetch A-share shareholding reductions (stk_holdertrade, DE, total >= 0.5%) within +/-30 days."""
     cache_path = ROOT / f"ts_reductions_{today.strftime('%Y%m%d')}.json"
     if cache_path.exists() and time.time() - cache_path.stat().st_mtime < 3 * 3600:
         try:
-            return json.loads(cache_path.read_bytes())
+            cached = json.loads(cache_path.read_bytes())
+            if isinstance(cached, dict) and cached.get("_with_dates_v2"):
+                return {k: v for k, v in cached.items() if k != "_with_dates_v2"}
         except (OSError, ValueError):
             pass
-    start = (today - timedelta(days=REDUCTION_HORIZON_DAYS)).strftime("%Y%m%d")
+    # Look back 90 days on ann_date so reductions whose begin_date..close_date overlap [today-30d, today+30d] are caught
+    past_window = today - timedelta(days=REDUCTION_HORIZON_DAYS)
+    horizon = today + timedelta(days=REDUCTION_HORIZON_DAYS)
+    start = (today - timedelta(days=90)).strftime("%Y%m%d")
     end = today.strftime("%Y%m%d")
     rows = []
     for offset in range(0, 30000, 3000):
         batch = _ts_pro_records(
             "stk_holdertrade",
             dict(start_date=start, end_date=end, trade_type="DE", limit=3000, offset=offset),
-            fields="ts_code,ann_date,holder_name,in_de,change_ratio",
+            fields="ts_code,ann_date,holder_name,in_de,change_ratio,begin_date,close_date",
         )
         rows.extend(batch)
         if len(batch) < 3000:
             break
-    by_code = {}
+    grouped = {}
     for r in rows:
         ts_code = str(r.get("ts_code") or "")
         if not ts_code or len(ts_code) < 6:
             continue
         code = ts_code[:6]
         ann_day = _fmt_ymd(r.get("ann_date"))
-        ratio = r.get("change_ratio")
-        holder = str(r.get("holder_name") or "").strip()
-        prev = by_code.get(code)
-        if prev and prev["day"] >= ann_day and (prev.get("pct") or 0) >= (ratio or 0):
+        bday = _fmt_ymd(r.get("begin_date"))
+        cday = _fmt_ymd(r.get("close_date"))
+        in_window = False
+        try:
+            if ann_day and len(ann_day) == 10 and past_window <= date.fromisoformat(ann_day) <= horizon:
+                in_window = True
+            bd = date.fromisoformat(bday) if (bday and len(bday) == 10) else None
+            cd = date.fromisoformat(cday) if (cday and len(cday) == 10) else None
+            if bd and cd and cd >= past_window and bd <= horizon:
+                in_window = True
+            elif bd and past_window <= bd <= horizon:
+                in_window = True
+            elif cd and past_window <= cd <= horizon:
+                in_window = True
+        except ValueError:
+            pass
+        if not in_window:
             continue
-        detail = f"Tushare 减持公告 {ann_day}"
-        if holder:
-            detail += f"（{holder}" + (f" · 减持 {ratio:g}%" if ratio else "") + "）"
-        elif ratio:
-            detail += f"（减持 {ratio:g}%）"
-        by_code[code] = dict(kind="减持公告", day=ann_day, pct=ratio, detail=detail, source="Tushare")
+        ratio = float(r.get("change_ratio") or 0)
+        holder = str(r.get("holder_name") or "").strip()
+        ref_day = cday or bday or ann_day
+        span_txt = f"{bday}至{cday}" if (bday and cday and bday != cday) else (cday or bday or ann_day)
+        entry = grouped.setdefault(code, dict(total_ratio=0.0, max_ratio=0.0, ref_day=ref_day, span=span_txt, holder=holder))
+        entry["total_ratio"] += ratio
+        if ratio >= entry["max_ratio"]:
+            entry["max_ratio"] = ratio
+            if holder:
+                entry["holder"] = holder
+            if ref_day >= entry["ref_day"]:
+                entry["ref_day"] = ref_day
+                entry["span"] = span_txt
+
+    by_code = {}
+    for code, info in grouped.items():
+        total_ratio = round(info["total_ratio"], 4)
+        # Skip tiny/negligible reductions (< 0.5% total in the +/-30d window)
+        if total_ratio < REDUCTION_MIN_PCT - 1e-10:
+            continue
+        detail = f"Tushare 减持 {info['span']}"
+        if info["holder"]:
+            detail += f"（{info['holder']} · 合计减持 {total_ratio:g}%）"
+        else:
+            detail += f"（合计减持 {total_ratio:g}%）"
+        by_code[code] = dict(kind="减持公告", day=info["ref_day"], pct=total_ratio, detail=detail, source="Tushare")
     if by_code:
-        save(cache_path, by_code)
+        save(cache_path, dict(_with_dates_v2=True, **by_code))
     return by_code
 
 
 def tushare_unlocks(today):
-    """Fetch A-share restricted-share unlocks (share_float) within +/- 30 days of unlock date."""
+    """Fetch A-share restricted-share unlocks (share_float) within +/- 30 days of float_date."""
     cache_path = ROOT / f"ts_unlocks_{today.strftime('%Y%m%d')}.json"
     if cache_path.exists() and time.time() - cache_path.stat().st_mtime < 6 * 3600:
         try:
-            return json.loads(cache_path.read_bytes())
+            cached = json.loads(cache_path.read_bytes())
+            if isinstance(cached, dict) and cached.get("_by_float_date"):
+                return {k: v for k, v in cached.items() if k != "_by_float_date"}
         except (OSError, ValueError):
             pass
-    windows = (
-        (today - timedelta(days=UNLOCK_WINDOW_DAYS), today),
-        (today + timedelta(days=1), today + timedelta(days=UNLOCK_WINDOW_DAYS)),
-    )
+    # Tushare share_float start_date/end_date filters by ann_date (missing IPO locks announced 1-3y ago),
+    # so query directly by float_date across [today - 30d, today + 30d].
+    dates = [
+        (today + timedelta(days=d)).strftime("%Y%m%d")
+        for d in range(-UNLOCK_WINDOW_DAYS, UNLOCK_WINDOW_DAYS + 1)
+    ]
+
+    def _fetch_one(fd):
+        return _ts_pro_records(
+            "share_float",
+            dict(float_date=fd, limit=5000),
+            fields="ts_code,ann_date,float_date,float_ratio,share_type",
+        )
+
     rows = []
-    for w_start, w_end in windows:
-        for offset in range(0, 30000, 5000):
-            batch = _ts_pro_records(
-                "share_float",
-                dict(start_date=w_start.strftime("%Y%m%d"), end_date=w_end.strftime("%Y%m%d"),
-                     limit=5000, offset=offset),
-                fields="ts_code,ann_date,float_date,float_ratio,share_type",
-            )
+    with ThreadPoolExecutor(4) as pool:
+        for batch in pool.map(_fetch_one, dates):
             rows.extend(batch)
-            if len(batch) < 5000:
-                break
-    by_code = {}
+
+    # Aggregate total unlock ratio per (code, float_date)
+    grouped = {}
     for r in rows:
         ts_code = str(r.get("ts_code") or "")
         if not ts_code or len(ts_code) < 6:
@@ -525,8 +594,17 @@ def tushare_unlocks(today):
             continue
         if dist > UNLOCK_WINDOW_DAYS:
             continue
-        ratio = r.get("float_ratio")
+        ratio = float(r.get("float_ratio") or 0)
         stype = str(r.get("share_type") or "").strip()
+        entry = grouped.setdefault((code, fday), dict(dist=dist, ratio=0.0, types=[]))
+        entry["ratio"] += ratio
+        if stype and stype not in entry["types"]:
+            entry["types"].append(stype)
+
+    by_code = {}
+    for (code, fday), info in grouped.items():
+        dist = info["dist"]
+        ratio = round(info["ratio"], 2) if info["ratio"] > 0 else None
         prev = by_code.get(code)
         if prev and prev["_dist"] <= dist and (prev.get("pct") or 0) >= (ratio or 0):
             continue
@@ -534,14 +612,14 @@ def tushare_unlocks(today):
         parts = []
         if ratio:
             parts.append(f"占总股本 {ratio:g}%")
-        if stype:
-            parts.append(stype)
+        if info["types"]:
+            parts.append("、".join(info["types"][:2]))
         if parts:
             detail += f"（{' · '.join(parts)}）"
         by_code[code] = dict(kind="限售股解禁", day=fday, pct=ratio, detail=detail, source="Tushare", _dist=dist)
     cleaned = {k: {fk: fv for fk, fv in v.items() if fk != "_dist"} for k, v in by_code.items()}
     if cleaned:
-        save(cache_path, cleaned)
+        save(cache_path, dict(_by_float_date=True, **cleaned))
     return cleaned
 
 
@@ -774,14 +852,35 @@ def tushare_pledges(codes, today):
     return out
 
 
+def _is_unprofitable_star(name):
+    """STAR-market -U / -UW biotech/tech stocks are exempted from earnings-loss exclusion."""
+    return str(name or "").upper().endswith(("-U", "-UW"))
+
+
+WEEKLY_RISK_CACHE = ROOT / "weekly_risks_cache.json"
+WEEKLY_RISK_TTL = 7 * 86400
+
+
+def _load_weekly_risks():
+    if WEEKLY_RISK_CACHE.exists():
+        try:
+            data = json.loads(WEEKLY_RISK_CACHE.read_bytes())
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
 def screen_risks(stocks, today, fallback=None):
-    """Evaluate major negative risks for a dict of {code: name} combining Tushare + internet sources."""
+    """Evaluate major negative risks for a dict of {code: name} with a 7-day per-stock cache."""
     if not stocks:
         return {}
+    now_ts = time.time()
+    weekly = _load_weekly_risks()
+
     ts_red = {}
     ts_unlock = {}
-    ts_pledge = {}
-    earnings_map = {}
     try:
         ts_red = tushare_reductions(today)
     except Exception:
@@ -790,46 +889,73 @@ def screen_risks(stocks, today, fallback=None):
         ts_unlock = tushare_unlocks(today)
     except Exception:
         ts_unlock = {}
-    try:
-        ts_pledge = tushare_pledges(list(stocks), today)
-    except Exception:
-        ts_pledge = {}
-    try:
-        earnings_map = fetch_earnings_risks(list(stocks), today)
-    except Exception:
-        earnings_map = {}
-    try:
-        by_code = announcements(list(stocks), today)
-    except Exception:
-        if fallback is not None:
-            base = {code: list(fallback.get(code, [])) for code in stocks}
-            for code in stocks:
-                kinds = {r.get("kind") for r in base[code]}
-                if code in ts_red and "减持公告" not in kinds and "大规模减持" not in kinds:
-                    base[code].append(ts_red[code])
-                if code in ts_unlock and "限售股解禁" not in kinds:
-                    base[code].append(ts_unlock[code])
-                if code in ts_pledge and "高质押风险" not in kinds:
-                    base[code].append(ts_pledge[code])
-                if code in earnings_map and not kinds.intersection({"业绩亏损", "业绩转亏", "业绩大降", "单季业绩大降"}):
-                    base[code].append(earnings_map[code])
-            return base
-        by_code = {code: [] for code in stocks}
 
-    def check(item):
-        code, name = item
-        risks = evaluate_stock(code, name, by_code.get(code, []), today)
+    def _merge_market_risks(code, name, base_risks):
+        # Earnings loss/drop is no longer a hard exclusion across both screens (keep ST, CSRC, penalties, reductions, unlocks, pledges)
+        risks = [
+            r for r in base_risks
+            if r.get("kind") not in {"业绩亏损", "业绩转亏", "业绩大降", "单季业绩大降", "业绩预亏"}
+        ]
         kinds = {r.get("kind") for r in risks}
         if code in ts_red and "减持公告" not in kinds and "大规模减持" not in kinds:
             risks.append(ts_red[code])
         if code in ts_unlock and "限售股解禁" not in kinds:
             risks.append(ts_unlock[code])
+        return risks
+
+    results = {}
+    stale = {}
+    for code, name in stocks.items():
+        entry = weekly.get(code)
+        if (isinstance(entry, dict)
+                and entry.get("name") == name
+                and now_ts - float(entry.get("ts") or 0) < WEEKLY_RISK_TTL
+                and isinstance(entry.get("risks"), list)):
+            results[code] = _merge_market_risks(code, name, entry["risks"])
+        else:
+            stale[code] = name
+
+    if not stale:
+        return results
+
+    ts_pledge = {}
+    try:
+        ts_pledge = tushare_pledges(list(stale), today)
+    except Exception:
+        ts_pledge = {}
+    ann_ok = True
+    try:
+        by_code = announcements(list(stale), today)
+    except Exception:
+        ann_ok = False
+        if fallback is not None:
+            for code, name in stale.items():
+                base = list(fallback.get(code, []))
+                kinds = {r.get("kind") for r in base}
+                if code in ts_pledge and "高质押风险" not in kinds:
+                    base.append(ts_pledge[code])
+                results[code] = _merge_market_risks(code, name, base)
+            return results
+        by_code = {code: [] for code in stale}
+
+    def check(item):
+        code, name = item
+        risks = evaluate_stock(code, name, by_code.get(code, []), today)
+        kinds = {r.get("kind") for r in risks}
         if code in ts_pledge and "高质押风险" not in kinds:
             risks.append(ts_pledge[code])
-        if code in earnings_map and not kinds.intersection({"业绩亏损", "业绩转亏", "业绩大降", "单季业绩大降"}):
-            risks.append(earnings_map[code])
-        return code, risks
+        return code, name, risks
 
-    with ThreadPoolExecutor(4) as pool:
-        return dict(pool.map(check, stocks.items()))
+    with ThreadPoolExecutor(6) as pool:
+        checked = list(pool.map(check, stale.items()))
+
+    cache_dirty = False
+    for code, name, base_risks in checked:
+        results[code] = _merge_market_risks(code, name, base_risks)
+        if ann_ok:
+            weekly[code] = dict(ts=now_ts, name=name, risks=base_risks)
+            cache_dirty = True
+    if cache_dirty:
+        save(WEEKLY_RISK_CACHE, weekly)
+    return results
 

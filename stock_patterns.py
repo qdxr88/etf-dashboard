@@ -108,9 +108,19 @@ SHRINK_HOLD = "放量后缩量不破低"
 N_TWO_LEGS = "N字前两笔"
 N_CONFIRM = "N字止跌确认"
 VOL_PRICE_HEALTHY = "量价齐升(未透支)"
+LOW_TEST_DIGEST = "低位试盘消化"
+DEEP_DROP_SPACE = "超跌远离套牢"
+CHANNEL_PULLBACK = "上升通道回踩"
+BOTTOM_VOL_FLAT = "底部倍量横盘"
+INTRADAY_HEALTHY_PULLBACK = "盘中健康回踩"
+SPECIAL_LOW = "底部特殊数字"
+MID_YANG_FLAT_ATTACK = "中阳横盘放量上攻"
+PIVOT_LOW_BUY = "中枢下沿止跌"
+TRENDLINE_SUPPORT = "趋势线回踩"
 N_WATCH_PATTERNS = {
-    N_TWO_LEGS, N_CONFIRM, "N字起步", "N字涨停", "涨停回马枪",
-    SHRINK_HOLD, "缩量回踩", "老鸭头",
+    N_TWO_LEGS, N_CONFIRM, LOW_TEST_DIGEST, DEEP_DROP_SPACE, CHANNEL_PULLBACK, BOTTOM_VOL_FLAT,
+    SPECIAL_LOW, MID_YANG_FLAT_ATTACK, PIVOT_LOW_BUY, TRENDLINE_SUPPORT, "N字起步", "N字涨停",
+    "涨停回马枪", SHRINK_HOLD, "缩量回踩", "老鸭头",
 }
 DEFAULT_WATCH_DAYS = 5
 N_WATCH_DAYS = 10
@@ -215,6 +225,434 @@ def n_first_two_legs(o, c, h, l, v, m20, code):
     return False, False
 
 
+def low_test_digest(df, o, c, h, l, v):
+    """Low-position heavy-volume upper-shadow test or gap-up pullback digesting trapped chips."""
+    n = len(c)
+    if n < 61 or not np.all(np.isfinite(v[-6:]) & (v[-6:] > 0)):
+        return False
+    # 1. Confirm low historical position (<= 35% percentile over up to 3 years) & no prior run-up
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    percentile = 100.0 * float((recent <= c[-1]).mean())
+    gain20 = (float(c[-1]) / float(c[-21]) - 1.0) * 100.0 if float(c[-21]) > 0 else 0.0
+    gain60 = (float(c[-1]) / float(c[-61]) - 1.0) * 100.0 if float(c[-61]) > 0 else 0.0
+    if percentile > 35.0 + 1e-10 or gain20 > 10.0 + 1e-10 or gain60 > 15.0 + 1e-10:
+        return False
+
+    # 2. Heavy / huge volume (>= 2.0x prior 5-day average) absorbing overhead supply
+    prior5_v = float(v[-6:-1].mean())
+    if prior5_v <= 0 or float(v[-1]) < 2.0 * prior5_v - 1e-10:
+        return False
+
+    prev_c = float(c[-2])
+    op, cl, hi, lo = float(o[-1]), float(c[-1]), float(h[-1]), float(l[-1])
+    if prev_c <= 0 or hi <= lo:
+        return False
+
+    # 3A. Long upper shadow testing overhead supply & holding near/above prior close
+    top = max(op, cl)
+    shadow = hi - top
+    long_shadow_test = (
+        hi >= prev_c * 1.04 - 1e-10
+        and shadow >= max(0.025 * top, 0.30 * (hi - lo)) - 1e-10
+        and cl >= prev_c * 0.99 - 1e-10
+    )
+
+    # 3B. Gap-up pullback (高开低走消化套牢盘) closing above prior close with lower-end support
+    gap_digest = (
+        op >= prev_c * 1.02 - 1e-10
+        and hi >= prev_c * 1.04 - 1e-10
+        and cl < op
+        and cl >= prev_c * 1.005 - 1e-10
+        and cl > lo
+    )
+    return bool(long_shadow_test or gap_digest)
+
+
+def deep_drop_space(df, o, c, h, l, v, m20):
+    """Sharp/sustained pullback creating wide rebound room below overhead trapped chips."""
+    n = len(c)
+    if n < 61 or not np.all(np.isfinite(v[-6:]) & (v[-6:] > 0)):
+        return False
+    m20_last = float(m20[-1]) if np.isfinite(m20[-1]) else 0.0
+    if m20_last <= 0 or float(c[-2]) <= 0:
+        return False
+    cl = float(c[-1])
+    # 1. Not at historical top (<= 55% percentile over up to 3 years)
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) > 55.0 + 1e-10:
+        return False
+    # 2. Meaningful multi-day/medium-term decline + stretched below MA20 (BIAS20 <= -7%)
+    gain10 = (cl / float(c[-11]) - 1.0) * 100.0 if float(c[-11]) > 0 else 0.0
+    gain20 = (cl / float(c[-21]) - 1.0) * 100.0 if float(c[-21]) > 0 else 0.0
+    gain60 = (cl / float(c[-61]) - 1.0) * 100.0 if float(c[-61]) > 0 else 0.0
+    high60 = float(np.max(h[-60:]))
+    dd60 = (cl / high60 - 1.0) * 100.0 if high60 > 0 else 0.0
+    bias20 = (cl / m20_last - 1.0) * 100.0
+    if not ((gain10 <= -10.0 + 1e-10 or gain20 <= -12.0 + 1e-10)
+            and (gain60 <= -15.0 + 1e-10 or dd60 <= -18.0 + 1e-10)
+            and bias20 <= -7.0 + 1e-10):
+        return False
+    # 3. Selling pressure easing (not a panic high-volume crash): day drop > -6% and vol <= 1.2x prior 5d avg
+    ret1 = (cl / float(c[-2]) - 1.0) * 100.0
+    prior5_v = float(v[-6:-1].mean())
+    if ret1 <= -6.0 or prior5_v <= 0 or float(v[-1]) > 1.20 * prior5_v + 1e-10:
+        return False
+    return True
+
+
+def channel_pullback(df, o, c, h, l, v):
+    """Orderly rising channel / flag pullback to lower support on shrinking volume."""
+    n = len(c)
+    if n < 30 or not np.all(np.isfinite(v[-25:]) & (v[-25:] > 0)):
+        return False
+    cl = float(c[-1])
+    # 1. Not at historical top (<= 55% percentile over up to 3 years)
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) > 55.0 + 1e-10:
+        return False
+    # 2. Rising channel over the prior 24 sessions: higher highs & higher lows in a contained band
+    hi1, lo1 = float(np.max(h[-25:-13])), float(np.min(l[-25:-13]))
+    hi2, lo2 = float(np.max(h[-13:-1])), float(np.min(l[-13:-1]))
+    if lo1 <= 0 or lo2 <= 0 or hi1 <= 0:
+        return False
+    if hi2 < hi1 * 1.03 - 1e-10 or lo2 < lo1 * 1.02 - 1e-10:
+        return False
+    if float(np.max(h[-25:])) / float(np.min(l[-25:])) > 1.38 + 1e-10:
+        return False
+    # 3. Pullback from recent 10-session peak (2..9 days ago) of 4%..16%
+    rel_peak = int(np.argmax(h[-10:-1]))
+    peak_idx = n - 10 + rel_peak
+    if (n - 1 - peak_idx) < 2:
+        return False
+    peak_hi = float(h[peak_idx])
+    if peak_hi <= 0 or not (0.84 * peak_hi - 1e-10 <= cl <= 0.96 * peak_hi + 1e-10):
+        return False
+    # 4. Touching rising lower channel support without breaking prior swing low
+    lo_now = float(l[-1])
+    if lo_now < lo1 * 1.02 - 1e-10 or lo_now < lo2 * 0.98 - 1e-10 or lo_now > lo2 * 1.05 + 1e-10:
+        return False
+    # 5. Shrinking volume compared with peak area and recent 5-day average
+    peak_vol = float(v[max(0, peak_idx - 1):min(n - 1, peak_idx + 2)].mean())
+    prior5_v = float(v[-6:-1].mean())
+    if peak_vol <= 0 or prior5_v <= 0:
+        return False
+    if float(v[-1]) > 0.75 * peak_vol + 1e-10 or float(v[-1]) > 1.05 * prior5_v + 1e-10:
+        return False
+    return True
+
+
+def bottom_vol_flat(df, o, c, h, l, v):
+    """Bottom double-volume surge followed by ~1 week (3-8d) of tight sideways consolidation without overextension."""
+    n = len(c)
+    if n < 61 or not np.all(np.isfinite(v[-15:]) & (v[-15:] > 0)):
+        return False
+    cl = float(c[-1])
+    # 1. Low historical position (<= 35% over up to 3 years) and price not overextended
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) > 35.0 + 1e-10:
+        return False
+    gain20 = (cl / float(c[-21]) - 1.0) * 100.0 if float(c[-21]) > 0 else 0.0
+    gain60 = (cl / float(c[-61]) - 1.0) * 100.0 if float(c[-61]) > 0 else 0.0
+    if gain20 > 12.0 + 1e-10 or gain60 > 15.0 + 1e-10:
+        return False
+    # 2. Double-volume ignition day k occurring 3..8 trading days ago, followed by tight sideways hold
+    for d in range(3, 9):
+        k = n - 1 - d
+        if k < 6:
+            break
+        prior5_v = float(v[k - 5:k].mean())
+        if prior5_v <= 0 or float(v[k]) < 2.0 * prior5_v - 1e-10:
+            continue
+        prev_c = float(c[k - 1])
+        if prev_c <= 0:
+            continue
+        if not (float(c[k]) > float(o[k]) or float(h[k]) >= prev_c * 1.04 - 1e-10):
+            continue
+        after_c, after_h, after_l = c[k + 1:], h[k + 1:], l[k + 1:]
+        if float(after_c.min()) <= 0 or float(after_l.min()) <= 0:
+            continue
+        if float(after_c.max()) / float(after_c.min()) > 1.10 + 1e-10:
+            continue
+        if float(after_h.max()) / float(after_l.min()) > 1.15 + 1e-10:
+            continue
+        if float(after_l.min()) < float(l[k]) * 0.97 - 1e-10 or cl < float(l[k]) * 0.98 - 1e-10:
+            continue
+        if cl > float(h[k]) * 1.03 + 1e-10:
+            continue
+        return True
+    return False
+
+
+def intraday_healthy_pullback(df, o, c, h, l, v):
+    """Post-breakout 1-3d intraday dip touching support with lower-shadow recovery on lighter volume."""
+    n = len(c)
+    if n < 25 or not np.all(np.isfinite(v[-10:]) & (v[-10:] > 0)):
+        return False
+    cl, op, lo, prev_c = float(c[-1]), float(o[-1]), float(l[-1]), float(c[-2])
+    if prev_c <= 0 or cl <= 0 or op <= 0:
+        return False
+    # 1. Not at historical top & 20-day gain not overextended
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) > 65.0 + 1e-10:
+        return False
+    gain20 = (cl / float(c[-21]) - 1.0) * 100.0 if float(c[-21]) > 0 else 0.0
+    if gain20 >= 20.0 - 1e-10:
+        return False
+    # 2. Today dipped >= 3% below prior close intraday, recovered to close >= open & >= 99% prev_c,
+    #    with lower shadow >= 2% and lighter volume than yesterday
+    lower_shadow = min(op, cl) - lo
+    if not (lo <= prev_c * 0.97 + 1e-10 and cl >= op - 1e-10 and cl >= prev_c * 0.99 - 1e-10
+            and lower_shadow >= 0.02 * cl - 1e-10 and float(v[-1]) < float(v[-2])):
+        return False
+    # 3. Preceded by a volume breakout (+5% or limit-up with >= 1.5x prior 5d avg vol) 1..3 sessions ago
+    for d in (1, 2, 3):
+        k = n - 1 - d
+        if k < 6:
+            break
+        prior5_v = float(v[k - 5:k].mean())
+        if (float(c[k - 1]) > 0 and float(c[k]) >= float(c[k - 1]) * 1.05 - 1e-10
+                and prior5_v > 0 and float(v[k]) >= 1.5 * prior5_v - 1e-10
+                and lo >= float(l[k]) * 0.97 - 1e-10):
+            return True
+    return False
+
+
+def is_special_price(price):
+    """Detect notable special-number prices (e.g. 222.00, 11.11, 18.88, 12.12, 12.21, 12.34, 100.00)."""
+    if price is None or not np.isfinite(price) or price <= 0:
+        return False
+    cents = int(round(float(price) * 100))
+    if cents < 100:
+        return False
+    digits = str(cents)
+    yuan, fen = cents // 100, cents % 100
+    yuan_str = str(yuan)
+    if fen == 0 and len(yuan_str) >= 2 and len(set(yuan_str)) == 1:
+        return True  # e.g. 11.00, 22.00, 88.00, 222.00
+    if len(digits) >= 3 and len(set(digits)) == 1:
+        return True  # e.g. 1.11, 8.88, 11.11, 22.22
+    if len(digits) >= 4 and len(set(digits[-3:])) == 1 and digits[-1] != "0":
+        return True  # e.g. 18.88, 26.66, 19.99
+    if len(digits) >= 4 and len(digits) % 2 == 0 and digits[:len(digits) // 2] * 2 == digits:
+        return True  # e.g. 12.12, 25.25
+    if len(digits) >= 4 and digits == digits[::-1]:
+        return True  # e.g. 12.21, 15.51, 10.01
+    if len(digits) >= 4:
+        diffs = [int(digits[i + 1]) - int(digits[i]) for i in range(len(digits) - 1)]
+        if all(d == 1 for d in diffs) or all(d == -1 for d in diffs):
+            return True  # e.g. 12.34, 23.45, 43.21
+    if cents >= 1000 and cents % 1000 == 0:
+        return True  # e.g. 10.00, 20.00, 50.00, 100.00
+    return False
+
+
+def special_bottom_number(df, o, c, h, l):
+    """Recent 60-session swing bottom landing on a special number with stabilization."""
+    n = len(c)
+    if n < 20:
+        return False
+    cl = float(c[-1])
+    if cl <= 0:
+        return False
+    lookback = min(n, 60)
+    window_l = l[-lookback:]
+    rel_idx = int(np.argmin(window_l))
+    trough_idx = n - lookback + rel_idx
+    age = n - 1 - trough_idx
+    if age > 10:
+        return False
+    trough = float(l[trough_idx])
+    if not is_special_price(trough):
+        return False
+    # Must be a real swing bottom (>= 12% below 60-day high) and not at 80% historical top
+    high_win = float(np.max(h[-lookback:]))
+    if high_win <= 0 or trough > high_win * 0.88 + 1e-10:
+        return False
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) >= 80.0 - 1e-10:
+        return False
+    if cl < trough - 1e-10 or cl > trough * 1.20 + 1e-10:
+        return False
+    if not (cl >= float(o[-1]) - 1e-10 and cl >= float(c[-2]) * 0.99 - 1e-10):
+        return False
+    return True
+
+
+def mid_yang_flat_attack(df, o, c, h, l, v):
+    """Medium/large bullish ignition -> 6-22d tight shrinking consolidation -> gradual volume-expanding breakout."""
+    n = len(c)
+    if n < 25 or not np.all(np.isfinite(v[-25:]) & (v[-25:] > 0)):
+        return False
+    cl = float(c[-1])
+    if cl <= 0 or not (cl > float(c[-2]) and cl >= float(o[-1]) - 1e-10):
+        return False
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) >= 80.0 - 1e-10:
+        return False
+    gain20 = (cl / float(c[-21]) - 1.0) * 100.0 if float(c[-21]) > 0 else 0.0
+    if gain20 >= 20.0 - 1e-10:
+        return False
+    # Scan for bullish ignition bar k occurring 8..25 sessions ago, followed by flat box and 1-3d volume attack
+    for d in range(8, min(26, n - 5)):
+        k = n - 1 - d
+        if k < 6:
+            break
+        prev_c = float(c[k - 1])
+        prior5_v = float(v[k - 5:k].mean())
+        if prev_c <= 0 or prior5_v <= 0:
+            continue
+        if not (float(c[k]) > float(o[k]) and float(c[k]) >= prev_c * 1.04 - 1e-10
+                and float(v[k]) >= 1.3 * prior5_v - 1e-10):
+            continue
+        if float(np.min(l[k + 1:])) < float(l[k]) * 0.96 - 1e-10:
+            continue
+        for a in (1, 2, 3):
+            flat_end = n - a
+            if flat_end - (k + 1) < 6:
+                continue
+            flat_c = c[k + 1:flat_end]
+            flat_v = v[k + 1:flat_end]
+            if float(flat_c.min()) <= 0:
+                continue
+            if float(flat_c.max()) / float(flat_c.min()) > 1.18 + 1e-10:
+                continue
+            if float(flat_v.min()) > 0.65 * float(v[k]) + 1e-10:
+                continue
+            late_flat_v = float(flat_v[-min(5, len(flat_v)):].mean())
+            attack_v = float(v[flat_end:].mean())
+            if late_flat_v <= 0:
+                continue
+            if (cl >= float(flat_c.max()) * 0.98 - 1e-10
+                    and attack_v >= 1.30 * late_flat_v - 1e-10
+                    and float(v[-1]) >= 1.25 * late_flat_v - 1e-10):
+                return True
+    return False
+
+
+def pivot_low_buy(df, o, c, h, l, v):
+    """Multi-week horizontal trading center (缠论中枢) with bullish stabilization at the lower edge."""
+    n = len(c)
+    if n < 45:
+        return False
+    cl = float(c[-1])
+    if cl <= 0 or not (cl > float(c[-2]) and cl >= float(o[-1]) - 1e-10):
+        return False
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) > 55.0 + 1e-10:
+        return False
+    for win in (60, 45):
+        if n < win:
+            continue
+        wc, wh, wl = c[-win:], h[-win:], l[-win:]
+        hi, lo = float(wh.max()), float(wl.min())
+        if lo <= 0 or hi <= lo:
+            continue
+        # Box amplitude between 12% and 35% (real tradable center, neither dead flat nor runaway trend)
+        if not (1.12 - 1e-10 <= hi / lo <= 1.35 + 1e-10):
+            continue
+        # 3 equal sub-segments must share a real overlapping center [ZD, ZG] with horizontal mean
+        segs_c = np.array_split(wc, 3)
+        segs_h = np.array_split(wh, 3)
+        segs_l = np.array_split(wl, 3)
+        zg = min(float(s.max()) for s in segs_h)
+        zd = max(float(s.min()) for s in segs_l)
+        if zd <= 0 or zg / zd < 1.03 - 1e-10:
+            continue
+        if abs(float(segs_c[2].mean()) / float(segs_c[0].mean()) - 1.0) > 0.10 + 1e-10:
+            continue
+        # Price currently stabilizing in the bottom 30% of the center box without breaking the floor
+        pos = (cl - lo) / (hi - lo)
+        q25 = float(np.percentile(wc, 25))
+        if pos <= 0.30 + 1e-10 and cl <= q25 * 1.01 + 1e-10 and float(l[-1]) >= lo * 0.99 - 1e-10:
+            return True
+    return False
+
+
+def trendline_support(df, o, c, h, l):
+    """Multi-swing rising/flat support trendline (>=3 aligned swing lows) with current pullback touch."""
+    n = len(c)
+    if n < 80:
+        return False
+    cl, lo_now = float(c[-1]), float(l[-1])
+    if cl <= 0 or lo_now <= 0:
+        return False
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) > 65.0 + 1e-10:
+        return False
+    # Identify separated swing lows over up to 240 sessions (min over +-5 bars, >=10 bars apart)
+    start_scan = max(5, n - 240)
+    pivots = []
+    for i in range(start_scan, n - 5):
+        if l[i] <= float(np.min(l[i - 5:i + 6])) + 1e-10:
+            if pivots and i - pivots[-1] < 10:
+                if l[i] < l[pivots[-1]]:
+                    pivots[-1] = i
+            else:
+                pivots.append(i)
+    if len(pivots) < 3:
+        return False
+    idx_all = np.arange(n, dtype=float)
+    for ii in range(len(pivots)):
+        a = pivots[ii]
+        la = float(l[a])
+        if la <= 0:
+            continue
+        for jj in range(ii + 1, len(pivots)):
+            b = pivots[jj]
+            if b - a < 30:
+                continue
+            lb = float(l[b])
+            if lb < la - 1e-10 or lb > la * 1.60 + 1e-10:
+                continue
+            slope = (lb - la) / float(b - a)
+            y_now = la + slope * float(n - 1 - a)
+            if y_now <= 0:
+                continue
+            # Current bar must be touching/holding right near the trendline after pulling back from >= +6% above
+            if not (0.975 * y_now - 1e-10 <= lo_now <= 1.030 * y_now + 1e-10
+                    and 0.985 * y_now - 1e-10 <= cl <= 1.060 * y_now + 1e-10):
+                continue
+            if float(np.max(h[max(a, n - 30):n - 1])) < y_now * 1.06 - 1e-10:
+                continue
+            # Require at least 3 distinct historical pivot touches within +/-2.5% spanning >= 45 sessions
+            touches = [p for p in pivots if 0.975 <= float(l[p]) / (la + slope * float(p - a)) <= 1.025]
+            if len(touches) < 3 or (touches[-1] - touches[0]) < 45:
+                continue
+            # Closes from anchor a onward must not have meaningfully broken below the trendline
+            line_vals = la + slope * (idx_all[a:] - float(a))
+            if float(np.min(c[a:] / line_vals)) < 0.965 - 1e-10:
+                continue
+            return True
+    return False
+
+
 def healthy_volume_price(o, c, h, l, v, m5, m10, m20):
     """Volume-price rising together with moderate volume expansion and non-overextended gains."""
     n = len(c)
@@ -224,7 +662,7 @@ def healthy_volume_price(o, c, h, l, v, m5, m10, m20):
         return False
     # 1. Price rising steadily & above moving averages
     ret3 = (float(c[-1]) / float(c[-4]) - 1.0) * 100.0 if float(c[-4]) > 0 else 0.0
-    if not (1.5 <= ret3 < 15.0):
+    if not (1.5 <= ret3 < 20.0):
         return False
     if not (float(c[-1]) > float(c[-2]) and float(c[-1]) >= float(o[-1]) * 0.995):
         return False
@@ -426,6 +864,22 @@ def match_patterns(df, volume, code):
         hits.append(SHRINK_HARAMI)
     if shrink_hold(o, c, l, v):
         hits.append(SHRINK_HOLD)
+    if low_test_digest(df, o, c, h, l, v):
+        hits.append(LOW_TEST_DIGEST)
+    if channel_pullback(df, o, c, h, l, v):
+        hits.append(CHANNEL_PULLBACK)
+    if bottom_vol_flat(df, o, c, h, l, v):
+        hits.append(BOTTOM_VOL_FLAT)
+    if intraday_healthy_pullback(df, o, c, h, l, v):
+        hits.append(INTRADAY_HEALTHY_PULLBACK)
+    if special_bottom_number(df, o, c, h, l):
+        hits.append(SPECIAL_LOW)
+    if mid_yang_flat_attack(df, o, c, h, l, v):
+        hits.append(MID_YANG_FLAT_ATTACK)
+    if pivot_low_buy(df, o, c, h, l, v):
+        hits.append(PIVOT_LOW_BUY)
+    if trendline_support(df, o, c, h, l):
+        hits.append(TRENDLINE_SUPPORT)
     body = c-o
     size = body/o
     rising = c[-1] > c[-2]
@@ -503,6 +957,8 @@ def match_patterns(df, volume, code):
                         and arc[4]>arc[2]*1.04 and c[-1]>max(h[-11:-1])):
                     hits.append("圆弧底")
         m5,m10,m20,m60 = [close.rolling(n).mean().to_numpy() for n in (5,10,20,60)]
+        if deep_drop_space(df, o, c, h, l, v, m20):
+            hits.append(DEEP_DROP_SPACE)
         if healthy_volume_price(o, c, h, l, v, m5, m10, m20):
             hits.append(VOL_PRICE_HEALTHY)
         n_hit, n_confirm = n_first_two_legs(o, c, h, l, v, m20, code)

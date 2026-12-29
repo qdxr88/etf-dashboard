@@ -77,6 +77,11 @@ def stock_scheduled(now):
     return now.weekday() < 5 and now.hour in (9, 10, 11, 13, 14, 15) and now.minute == 30
 
 
+def duckhead_scheduled(now):
+    """Auto-scan all A-shares + HK stocks at 12:00 and 14:00 on weekdays."""
+    return now.weekday() < 5 and now.strftime("%H:%M") in {"12:00", "14:00"}
+
+
 def scheduled(now, first=False):
     if not refresh_window(now):
         return False
@@ -145,6 +150,13 @@ def monitor():
                 print(now, "已触发个股每小时刷新检查", flush=True)
             except Exception as exc:
                 print("个股定时刷新触发失败", exc, flush=True)
+        if duckhead_scheduled(now):
+            try:
+                from duckhead_screen import snapshot as duckhead_snapshot
+                duckhead_snapshot(force=True)
+                print(now, "已触发纯体态选妃定时全市场扫描(A+港股)", flush=True)
+            except Exception as exc:
+                print("纯体态选妃定时扫描触发失败", exc, flush=True)
         first = False
         time.sleep(60 - (time.time() - 20) % 60)
 

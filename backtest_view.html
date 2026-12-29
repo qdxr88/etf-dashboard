@@ -101,7 +101,7 @@
 </div>
 <div class="bt-subtable-wrap">
 <table class="bt-subtable" id="bt-batch-table">
-<thead><tr><th>选入日</th><th>入选数</th><th>追踪进度</th><th>T+1 胜率 / 均益</th><th>T+2 胜率 / 均益</th><th>T+3 胜率 / 均益</th><th>T+4 胜率 / 均益</th><th>T+5 胜率 / 均益</th><th>5日最高均涨</th><th>5日最大均撤</th></tr></thead>
+<thead><tr><th>日期</th><th>池内总数（新/留）</th><th>当日胜率 / 均涨</th><th>追踪进度</th><th>T+1 胜率 / 均益</th><th>T+2 胜率 / 均益</th><th>T+3 胜率 / 均益</th><th>T+4 胜率 / 均益</th><th>T+5 胜率 / 均益</th><th>5日最高均涨</th><th>5日最大均撤</th></tr></thead>
 <tbody></tbody>
 </table>
 </div>
@@ -123,6 +123,8 @@
 <select id="bt-pat-filter" aria-label="按形态筛选"><option value="">全部形态</option></select>
 <select id="bt-state-filter" aria-label="按追踪状态筛选">
 <option value="">全部状态</option>
+<option value="fresh">仅当日新入选</option>
+<option value="retained">仅留池观察</option>
 <option value="tracked">已有后续行情 (≥T+1)</option>
 <option value="full">已满 5 日 (T+5)</option>
 <option value="pending">待首个交易日 (T+0)</option>
@@ -137,7 +139,8 @@
 <th scope="col" data-bt-key="day"><button type="button">选入日</button></th>
 <th scope="col" data-bt-key="code"><button type="button">股票</button></th>
 <th scope="col">行业</th>
-<th scope="col" data-bt-key="entry_price"><button type="button">选入价</button></th>
+<th scope="col" data-bt-key="entry_price"><button type="button">当日价</button></th>
+<th scope="col" data-bt-key="day_ret"><button type="button">当日涨幅</button></th>
 <th scope="col" data-bt-key="d1"><button type="button">T+1</button></th>
 <th scope="col" data-bt-key="d2"><button type="button">T+2</button></th>
 <th scope="col" data-bt-key="d3"><button type="button">T+3</button></th>
@@ -157,7 +160,7 @@
 
 <details style="margin-top:16px">
 <summary>回测口径与本地存档说明</summary>
-<p><b>每日自动保存（历史不可篡改）</b>　每次运行「钱+体态选妃」或「纯体态选妃」完成后，系统会自动把当日入选结果分别保存到本地 <code>.sx-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.sx-cache/backtest/duckhead/YYYY-MM-DD.json</code>。过去交易日的存档永久冻结不可更改；同一交易日多次刷新仅追加新触发标的，不删除或改动已归档记录（即便日后标的因不满足条件被剔除，历史回测记录依然完整保留）。上方表现对比表支持按最近 15 个存档日期选项卡切换查看。</p>
+<p><b>每日全池自动保存（含新入选 + 留池观察，历史不可篡改）</b>　每次运行「钱+体态选妃」或「纯体态选妃」完成后，系统会自动把当日池内**全部标的**（含当日新触发标的 + 之前入选仍在观察池中的标的）保存到本地 <code>.sx-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.sx-cache/backtest/duckhead/YYYY-MM-DD.json</code>，并自动记录每只标的的<b>当日涨跌幅</b>以及后续 T+1 ~ T+5 收益。</p>
 <p><b>5 日收益计算</b>　以选入日（T0）前复权收盘价为基准，分别计算后续第 1 至第 5 个交易日（T+1 ~ T+5）收盘累计涨跌幅；<b>5日最高</b>为 T+1~T+5 期间盘中最高价相对选入日收盘的最大浮盈，<b>5日最大回撤</b>为期间盘中最低价相对选入日收盘的最大跌幅。胜率为对应交易日收益 &gt; 0% 的标的占比。</p>
 </details>
 
@@ -292,13 +295,15 @@
 
     // Render batch summary table
     if (!sec.batches.length) {
-      batchBody.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:18px">暂无历史存档，运行一次选妃后将自动保存每日结果</td></tr>';
+      batchBody.innerHTML = '<tr><td colspan="11" class="muted" style="text-align:center;padding:18px">暂无历史存档，运行一次选妃后将自动保存每日结果</td></tr>';
     } else {
       batchBody.innerHTML = sec.batches.map(b => {
         const activeCls = dayFilter.value === b.day ? ' active' : '';
+        const poolSplit = b.retained_count ? `<small>新 ${b.new_count} · 留 ${b.retained_count}</small>` : '';
         return `<tr class="bt-batch-row${activeCls}" data-day="${esc(b.day)}">
           <td><strong>${esc(b.day)}</strong><small>${esc((b.updated || '').slice(5))}</small></td>
-          <td>${b.count} 只</td>
+          <td><b>${b.count} 只</b>${poolSplit}</td>
+          <td>${fmtHorizonPair(b.day_ret)}</td>
           <td>${b.tracked_days}/5 日</td>
           <td>${fmtHorizonPair(b.horizons.d1)}</td>
           <td>${fmtHorizonPair(b.horizons.d2)}</td>
@@ -343,6 +348,8 @@
     let list = sec.records.filter(r => {
       if (dayVal && r.day !== dayVal) return false;
       if (patVal && !(r.patterns || []).includes(patVal)) return false;
+      if (stVal === 'fresh' && r.retained) return false;
+      if (stVal === 'retained' && !r.retained) return false;
       if (stVal === 'tracked' && r.days_tracked < 1) return false;
       if (stVal === 'full' && r.days_tracked < 5) return false;
       if (stVal === 'pending' && r.days_tracked > 0) return false;
@@ -375,12 +382,17 @@
     emptyMsg.hidden = true;
     detailBody.innerHTML = list.map(r => {
       const dots = [1,2,3,4,5].map(i => `<span class="bt-dot${i <= r.days_tracked ? (r.days_tracked >= 5 ? ' full' : ' on') : ''}"></span>`).join('');
-      const url = `https://quote.eastmoney.com/${r.code.startsWith('6') ? 'sh' : r.code.startsWith('8') || r.code.startsWith('4') || r.code.startsWith('9') ? 'bj' : 'sz'}${r.code}.html`;
+      const isHk = String(r.code || '').toUpperCase().endsWith('.HK');
+      const url = isHk
+        ? `https://quote.eastmoney.com/hk/${r.code.slice(0, -3)}.html`
+        : `https://quote.eastmoney.com/${r.code.startsWith('6') ? 'sh' : r.code.startsWith('8') || r.code.startsWith('4') || r.code.startsWith('9') ? 'bj' : 'sz'}${r.code}.html`;
+      const tag = r.retained ? ` · 留池${r.entry_day && r.entry_day !== r.day ? '(原' + r.entry_day.slice(5) + ')' : ''}` : ' · 新入选';
       return `<tr>
         <td>${esc(r.day)}</td>
-        <td><strong><a href="${url}" target="_blank" rel="noopener">${esc(r.name)}</a></strong><small>${esc(r.code)}</small></td>
+        <td><strong><a href="${url}" target="_blank" rel="noopener">${esc(r.name)}</a></strong><small>${esc(r.code)}${esc(tag)}</small></td>
         <td>${esc(r.industry || '—')}</td>
         <td>${r.entry_price != null ? r.entry_price.toFixed(2) : '—'}</td>
+        <td>${fmtExtreme(r.day_ret)}</td>
         <td>${fmtRetCell(r.d1, 1)}</td>
         <td>${fmtRetCell(r.d2, 2)}</td>
         <td>${fmtRetCell(r.d3, 3)}</td>

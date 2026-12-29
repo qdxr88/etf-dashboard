@@ -62,8 +62,8 @@
 @media(max-width:760px){#duck-update{margin-top:12px}#duckhead-view .toolbar{padding:10px}#duck-search{flex:1 1 160px;min-width:0}}
 </style>
 <header>
-<div><h1>纯体态选妃</h1><p>全 A 股近 2 年日线独立扫描 · 悬停股票列看近 60 日 K 线，悬停筹码列看筹码结构图</p></div>
-<button type="button" id="duck-update">手动刷新全 A 股</button>
+<div><h1>纯体态选妃</h1><p>全 A 股 + 港股近 2 年日线实时扫描（交易日 12:00 / 14:00 自动刷新）· 悬停股票列看近 60 日 K 线，悬停筹码列看筹码结构图</p></div>
+<button type="button" id="duck-update">手动刷新全市场(A+港股)</button>
 </header>
 <p id="duck-meta" role="status"></p>
 <div id="duck-progress-wrap" hidden>
@@ -77,6 +77,11 @@
 <div class="sheet">
 <div class="toolbar">
 <span id="duck-badge">入选 0</span>
+<select id="duck-market-filter" aria-label="按市场筛选">
+<option value="">全部市场(A+港股)</option>
+<option value="A">仅 A 股</option>
+<option value="HK">仅港股</option>
+</select>
 <select id="duck-state-filter" aria-label="按筹码与量价状态筛选">
 <option value="">全部状态</option>
 <option value="volchip">量价健康 + 筹码清晰</option>
@@ -97,7 +102,7 @@
 <figure><figcaption>总市值分布<span>亿元 · 按股票只数</span></figcaption><div class="stock-plot" id="duck-cap-plot"></div></figure>
 </div>
 <div id="duck-industry-tip" role="tooltip" hidden></div>
-<p class="chart-note">全市场筛选已自动排除历史高位（分位 ≥ 80%）、靠近上方套牢盘、流通/总市值 &lt; 50 亿、总市值 ≥ 3000 亿、ST / *ST 及重大利空标的，并优先置顶「量价健康」且「筹码清晰」标的。</p>
+<p class="chart-note">全市场筛选已自动排除历史高位（分位 ≥ 80%）、靠近上方套牢盘、流通/总市值 &lt; 30 亿、总市值 ≥ 5000 亿、ST / *ST 及重大利空标的，并优先置顶「量价齐升(未透支)」且「筹码清晰」标的。</p>
 <div class="table-wrap" tabindex="0" aria-label="纯体态条件匹配结果">
 <table aria-label="纯体态选妃结果"><thead><tr></tr></thead><tbody></tbody></table>
 <p id="duck-empty" class="muted" hidden style="padding:26px;text-align:center"></p>
@@ -106,8 +111,8 @@
 <div id="duck-kline-tip" role="tooltip" hidden></div>
 <div id="duck-chip-popover" role="tooltip" aria-label="筹码分布结构图" hidden></div>
 <details><summary>条件筛选规则与数据说明</summary>
-<p><b>数据独立存储</b>　全量下载沪深北非 ST / 退市 A 股近 2 年复权日线，缓存与结果单独保存在 <code>.sx-cache/duckhead/</code>，与「钱+体态选妃」页互不冲突。每次点击「手动刷新全 A 股」会拉取最新数据覆盖旧结果。</p>
-<p><b>统一形态、N字前两笔与留池观察规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部 12 项排除规则：包括<b>N字前两笔</b>（近 2–10 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 1%–15% 不破实体半位/开盘价/20日线；若叠加 KDJ 超卖/十字星/锤头线/BIAS&lt;-5 则标记<b>N字止跌确认</b>）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：入选标的自动进入独立观察池（<code>.sx-cache/duckhead/pool.json</code>），普通形态留池观察 <b>5 个交易日</b>，N 字及缩量蓄势类形态留池观察 <b>10 个交易日</b>；期间若触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则自动移出。</p>
+<p><b>数据独立存储与定时实时扫描</b>　全量扫描沪深北非 ST / 退市 A 股（~5100 只）+ 港股主板活跃标的（市值 30–5000 亿港币），盘中叠加腾讯实时行情获取最新价量，缓存与结果单独保存在 <code>.sx-cache/duckhead/</code>。交易日 <b>12:00</b> 与 <b>14:00</b> 自动运行一次，也可随时点击右上角手动刷新。</p>
+<p><b>统一形态、底部倍量横盘、上升通道回踩、盘中健康回踩、低位试盘消化、超跌远离套牢与留池观察规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部排除规则（含 <b>3 日涨 ≥ 20%</b> 与 <b>20 日涨 ≥ 20%</b> 硬排除；科创板未盈利 <code>-U/-UW</code> 创新药/科技股豁免业绩亏损排雷，仍保留减持/解禁/立案/质押等排雷）：包括<b>趋势线回踩</b>（近一年内 ≥ 3 个阶段性低点近似落在同一条水平/上升支撑趋势线上、期间未有效跌破，现价再次回落至趋势线附近，如华大九天形态）、<b>中枢下沿止跌</b>（45–60 日形成明显三段重叠水平震荡中枢、箱幅 12%–35%，回踩至中枢下沿 30% 区域且不破箱底收阳止跌，如立讯精密形态）、<b>中阳横盘放量上攻</b>（中/大阳放量起涨后横盘缩量蓄势 6–22 日、再温和放量上攻且未透支，如海量数据形态）、<b>底部特殊数字</b>（近 60 日阶段低点落在近 10 日内且精确出现豹子号/重复/对称/顺子/整十整百价，如 222.00、18.88、12.12，止跌且未透支）、<b>盘中健康回踩</b>（放量突破后 1–3 日盘中急探 ≥ 3% 回踩前支撑拉出长下影收阳承接、量能较前日缩量且未透支，如盛和资源形态）、<b>底部倍量横盘</b>（历史分位 ≤ 35% 且未透支，近 3–8 日出现 ≥ 2 倍量启动后窄幅横盘约一周且不破启动低点，如普联软件形态）、<b>上升通道回踩</b>（近 25 日高低点稳步抬高、旗形/通道内缩量回踩下沿不破前低，如泰凌微形态）、<b>低位试盘消化</b>（历史分位 ≤ 35% 且前期未涨，放巨量 ≥ 2 倍通过长上影释放抛压或高开低走消化套牢盘，如益方生物形态）、<b>超跌远离套牢</b>（连续大跌打出空间：10 日跌 ≥ 10% 或 20 日跌 ≥ 12%、60 日跌 ≥ 15% 或回撤 ≥ 18%、BIAS20 ≤ -7%、抛压趋缓且 Tushare 筹码距上方压力位空间 ≥ 15%）、<b>N字前两笔</b>（近 2–10 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 1%–15% 不破关键支撑；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 标记<b>N字止跌确认</b>）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：入选标的自动进入独立观察池（<code>.sx-cache/duckhead/pool.json</code>），普通形态留池观察 <b>5 个交易日</b>，底部倍量横盘、上升通道回踩、N 字、低位试盘消化、超跌远离套牢及缩量蓄势类形态留池观察 <b>10 个交易日</b>；期间触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则自动移出。</p>
 <p><b>历史位置百分比</b>　按该股近 2 年复权收盘价不高于当前收盘价的交易日占比计算，≥ 80% 已自动排除，越低代表所处位置越低。</p>
 </details>
 <script>
@@ -115,6 +120,7 @@
   const panel = document.getElementById('duckhead-view');
   const find = selector => panel.querySelector(selector);
   const update = find('#duck-update'), meta = find('#duck-meta'), search = find('#duck-search');
+  const marketFilter = find('#duck-market-filter');
   const stateFilter = find('#duck-state-filter');
   const patternFilter = find('#duck-pattern-filter'), badge = find('#duck-badge');
   const exportBtn = find('#duck-export'), exportFmt = find('#duck-format');
@@ -467,20 +473,22 @@
 
   bottomBtn.onclick = () => { patternFilter.value = '横盘挖坑首阳'; render(); };
 
-  function render() {
+  function render(resetScroll = true) {
     headers.forEach((th, i) => {
       if (columns[i][0] === sort) th.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
       else th.removeAttribute('aria-sort');
     });
     const q = search.value.trim().toLowerCase();
     const rowPats = r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || []);
+    const matchMarket = r => !marketFilter.value || ((r.market || (String(r.code || '').endsWith('.HK') ? 'HK' : 'A')) === marketFilter.value);
     const matchState = r => !stateFilter.value || ({
-      volchip: (r.patterns || []).includes('量价健康') && !!r.chip_clear,
+      volchip: (r.patterns || []).includes('量价齐升(未透支)') && !!r.chip_clear,
       chipclear: !!r.chip_clear,
       fresh: r.pick && !r.watch_only,
       watch: !!r.watch_only,
     })[stateFilter.value];
     const filtered = rows.filter(r =>
+      matchMarket(r) &&
       matchState(r) &&
       (!patternFilter.value || rowPats(r).includes(patternFilter.value)) &&
       [r.name, r.code, r.industry, ...rowPats(r)].join(' ').toLowerCase().includes(q)
@@ -488,8 +496,8 @@
     drawCharts(filtered);
     filtered.sort((a, b) => {
       if (sort === 'patterns') {
-        const va = (a.patterns || []).includes('量价健康') ? 0 : 1;
-        const vb = (b.patterns || []).includes('量价健康') ? 0 : 1;
+        const va = (a.patterns || []).includes('量价齐升(未透支)') ? 0 : 1;
+        const vb = (b.patterns || []).includes('量价齐升(未透支)') ? 0 : 1;
         return (Number(!!a.watch_only) - Number(!!b.watch_only))
           || (va - vb)
           || (Number(!a.chip_clear) - Number(!b.chip_clear))
@@ -500,7 +508,7 @@
       if (x == null || y == null) return (x == null) - (y == null);
       return direction * (typeof x === 'string' ? x.localeCompare(y, 'zh-CN') : x - y) || a.code.localeCompare(b.code);
     });
-    exportCodes = [...new Set(filtered.map(r => r.code).filter(c => /^\d{6}$/.test(c)))];
+    exportCodes = [...new Set(filtered.map(r => r.code).filter(c => /^(\d{6}|\d{5}\.HK)$/i.test(c)))];
     exportBtn.disabled = !exportCodes.length;
     find('#duck-total').textContent = '显示 ' + filtered.length + ' / ' + rows.length + ' 只';
     const empty = find('#duck-empty');
@@ -524,6 +532,8 @@
             const tag = r.chip_clear ? '远离套牢' : (r.chip_excluded || r.chip_risk ? '靠近套牢' : '套牢 ' + trapped.toFixed(0) + '%');
             const subTxt = (zl && zh) ? tag + ' · 空间 +' + (r.chip_headroom != null ? r.chip_headroom.toFixed(1) : '0.0') + '%' : '获利 ' + val.toFixed(1) + '%';
             btn.innerHTML = `<span>${topTxt}</span><small>${subTxt}</small>`;
+          } else if (r.market === 'HK' || String(r.code || '').endsWith('.HK')) {
+            btn.innerHTML = '<span>港股</span><small>无筹码数据</small>';
           } else {
             btn.innerHTML = '<span>查看筹码</span><small>待同步</small>';
           }
@@ -568,9 +578,10 @@
       }
       return tr;
     }));
-    find('.table-wrap').scrollTop = 0;
+    if (resetScroll) find('.table-wrap').scrollTop = 0;
   }
 
+  marketFilter.onchange = render;
   stateFilter.onchange = render;
   patternFilter.onchange = render;
   search.oninput = render;
@@ -606,14 +617,15 @@
         const names = [...new Set(rows.flatMap(r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || [])))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
         patternFilter.replaceChildren(new Option('全部条件', ''), ...names.map(name => new Option(name, name)));
         if (names.includes(chosen)) patternFilter.value = chosen;
-        render();
+        render(false);
       }
       const sourceLabel = data.relay ? (data.provider||'历史缓存') : '腾讯/新浪/牛牛股';
       const extra = (data.retained_count ? ' · 留池观察 ' + data.retained_count + ' 只' : '') +
                     (data.cap_excluded_count ? ' · 市值排除 ' + data.cap_excluded_count + ' 只' : '') +
                     (data.risk_excluded_count ? ' · 利空排除 ' + data.risk_excluded_count + ' 只' : '');
+      const hkPart = data.hk_scanned ? ` + 港股 ${data.hk_scanned}/${data.hk_universe} 只` : '';
       const summary = data.day
-        ? `${data.day} · ${sourceLabel} · 已扫描 ${data.scanned}/${data.universe} 只非 ST A 股${extra} · 入选 ${rows.length} 只 · 更新于 ${data.updated}  `
+        ? `${data.day} · ${sourceLabel} · 已扫描 A 股 ${data.scanned}/${data.universe} 只${hkPart}${extra} · 入选 ${rows.length} 只 · 更新于 ${data.updated}  `
         : '';
       meta.textContent = summary + (data.busy ? '' : (data.error || (data.day ? '' : '点击右上角「手动刷新全 A 股」下载近 2 年日线并匹配全部形态。')));
       progressWrap.hidden = !data.busy;

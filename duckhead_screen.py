@@ -36,12 +36,15 @@ ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".sx-cache" / "duckhead"
 BARS_DIR = CACHE / "bars"
 UNIVERSE_CACHE = CACHE / "universe.json"
+HK_UNIVERSE_CACHE = CACHE / "hk_universe.json"
 REPORT = CACHE / "report.json"
 POOL = CACHE / "pool.json"
 
 PRICES = ["open", "close", "high", "low"]
 CNINFO_STOCKS = "https://www.cninfo.com.cn/new/data/szse_stock.json"
 A_SHARE_PREFIX = ("60", "68", "00", "30", "43", "83", "87", "92")
+_DIRECT = requests.Session()
+_DIRECT.trust_env = False
 
 lock = Lock()
 progress = ""
@@ -114,6 +117,269 @@ def save_pool(selected, day):
 
 def is_st(name):
     return bool(name and "ST" in str(name).upper())
+
+
+def _is_hk(code):
+    return str(code or "").upper().endswith(".HK")
+
+
+def _tencent_symbol(code):
+    code = str(code or "")
+    if code.upper().endswith(".HK"):
+        return "hk" + code[:-3]
+    if code.startswith(("6", "9")):
+        return "sh" + code
+    if code.startswith(("0", "2", "3")):
+        return "sz" + code
+    return "bj" + code
+
+
+def _safe_float(val):
+    try:
+        v = float(val)
+        return v if math.isfinite(v) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_tencent_quotes(symbols):
+    """Batch-fetch live intraday quotes from qt.gtimg.cn (direct session, no proxy)."""
+    syms = list(dict.fromkeys(symbols))
+    if not syms:
+        return {}
+    chunks = [syms[i:i + 60] for i in range(0, len(syms), 60)]
+    results = {}
+
+    def _fetch_chunk(chunk):
+        out = {}
+        url = "https://qt.gtimg.cn/q=" + ",".join(chunk)
+        for attempt in range(2):
+            try:
+                r = _DIRECT.get(url, timeout=12)
+                r.raise_for_status()
+                text = r.text
+                break
+            except Exception:
+                if attempt == 1:
+                    return out
+                time.sleep(0.4)
+        for line in text.splitlines():
+            if "=" not in line or "~" not in line:
+                continue
+            head, body = line.split("=", 1)
+            sym = head.strip()
+            if sym.startswith("v_"):
+                sym = sym[2:]
+            body = body.strip().strip(';').strip('"')
+            parts = body.split("~")
+            if len(parts) < 46:
+                continue
+            price = _safe_float(parts[3])
+            op = _safe_float(parts[5])
+            hi = _safe_float(parts[33])
+            lo = _safe_float(parts[34])
+            vol_raw = _safe_float(parts[6])
+            amt_raw = _safe_float(parts[37])
+            fcap = _safe_float(parts[44])
+            cap = _safe_float(parts[45])
+            tstr = str(parts[30] or "").strip()
+            day_iso = ""
+            if len(tstr) >= 10 and "/" in tstr[:10]:
+                day_iso = tstr[:10].replace("/", "-")
+            elif len(tstr) >= 8 and tstr[:8].isdigit():
+                day_iso = f"{tstr[:4]}-{tstr[4:6]}-{tstr[6:8]}"
+            if not day_iso or not price or price <= 0 or not op or op <= 0 or not hi or not lo or not vol_raw or vol_raw <= 0:
+                continue
+            if sym.startswith("hk"):
+                vol = vol_raw
+            else:
+                # qt.gtimg.cn reports STAR (688/689) volume in shares, main/SZ/BJ in lots (100 shares).
+                # Self-verify against parts[37] (amount in 万元) so units always match Tushare daily.vol (lots).
+                if amt_raw and amt_raw > 0:
+                    err_shares = abs((vol_raw * price / 1e4) - amt_raw)
+                    err_lots = abs((vol_raw * 100.0 * price / 1e4) - amt_raw)
+                    vol = (vol_raw / 100.0) if err_shares < err_lots else vol_raw
+                elif sym[2:].startswith(("688", "689")):
+                    vol = vol_raw / 100.0
+                else:
+                    vol = vol_raw
+            out[sym] = dict(
+                day=day_iso,
+                name=parts[1],
+                open=op,
+                price=price,
+                high=hi,
+                low=lo,
+                vol=vol,
+                cap=round(cap, 2) if cap and cap > 0 else None,
+                float_cap=round(fcap, 2) if fcap and fcap > 0 else (round(cap, 2) if cap and cap > 0 else None),
+            )
+        return out
+
+    with ThreadPoolExecutor(8) as pool:
+        for chunk_res in pool.map(_fetch_chunk, chunks):
+            results.update(chunk_res)
+    return results
+
+
+def _overlay_live_bar(bars, vol_map, quote):
+    """Return (bars, vol_map) with today's live intraday bar appended or updated."""
+    if not bars or not quote:
+        return bars, vol_map
+    qday = quote["day"]
+    last_day = bars[-1][0]
+    if qday < last_day:
+        return bars, vol_map
+    live_bar = [qday, quote["open"], quote["price"], quote["high"], quote["low"]]
+    new_vol = dict(vol_map)
+    new_vol[qday] = quote["vol"]
+    if qday == last_day:
+        return [*bars[:-1], live_bar], new_vol
+    return [*bars, live_bar], new_vol
+
+
+def fetch_hk_universe(day):
+    """Fetch Hong Kong main-board stock list via Tushare hk_basic (cached up to 7 days)."""
+    if HK_UNIVERSE_CACHE.exists():
+        try:
+            cached = json.loads(HK_UNIVERSE_CACHE.read_text(encoding="utf8"))
+            cday = cached.get("day", "")
+            if cday and (pd.Timestamp(str(day)) - pd.Timestamp(cday)).days <= 7 and len(cached.get("stocks", [])) >= 500:
+                return cached["stocks"]
+        except (ValueError, OSError):
+            pass
+    if not sxfeed.available():
+        return []
+    try:
+        df = sxfeed.api("hk_basic", list_status="L")
+    except Exception:
+        return []
+    stocks = []
+    for row in df.itertuples(index=False):
+        ts = str(getattr(row, "ts_code", "") or "")
+        name = str(getattr(row, "name", "") or ts)
+        mkt = str(getattr(row, "market", "") or "")
+        if not re.fullmatch(r"\d{5}\.HK", ts) or (mkt and mkt != "主板"):
+            continue
+        stocks.append(dict(code=ts, symbol="hk" + ts[:5], name=name))
+    if stocks:
+        save(HK_UNIVERSE_CACHE, dict(day=str(day), stocks=stocks))
+    return stocks
+
+
+def download_hk_two_year(code, start):
+    """Download 2 years of forward-adjusted daily OHLCV bars for one HK stock from Tencent."""
+    sym = _tencent_symbol(code)
+    url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={sym},day,,,540,qfq"
+    r = _DIRECT.get(url, timeout=12)
+    r.raise_for_status()
+    node = (r.json().get("data") or {}).get(sym) or {}
+    raw = node.get("qfqday") or node.get("day") or []
+    start_iso = str(start)
+    bars = []
+    vol_map = {}
+    for item in raw:
+        if len(item) < 6:
+            continue
+        d = str(item[0])[:10]
+        if d < start_iso:
+            continue
+        o, c, h, l, v = (_safe_float(item[i]) for i in (1, 2, 3, 4, 5))
+        if not (o and c and h and l and o > 0 and c > 0 and h > 0 and l > 0):
+            continue
+        bars.append([d, o, c, h, l])
+        if v and v > 0:
+            vol_map[d] = v
+    if not bars:
+        raise ValueError("Missing HK prices")
+    return dict(adjusted=bars, volume=vol_map, source="腾讯港股", start=start_iso)
+
+
+def _scan_hk_stocks(day, start, existing_pool):
+    """Scan liquid Hong Kong main-board stocks (30 <= cap < 5000 亿 HKD) with live intraday bars."""
+    hk_list = fetch_hk_universe(day)
+    if not hk_list:
+        return [], [], {}, {}, 0, 0
+    _set_progress(f"正在拉取 {len(hk_list)} 只港股实时行情初筛…", 0, len(hk_list), 0)
+    quotes = fetch_tencent_quotes([s["symbol"] for s in hk_list])
+    active = []
+    meta_hk = {}
+    for s in hk_list:
+        q = quotes.get(s["symbol"])
+        if not q:
+            continue
+        cap = q.get("cap") or 0
+        fcap = q.get("float_cap") or cap
+        if (30 <= cap < 5000 and fcap >= 30 and q["price"] >= 1.0) or (s["code"] in existing_pool):
+            active.append((s, q))
+            meta_hk[s["code"]] = dict(
+                code=s["code"], name=s["name"], industry="港股", market="HK",
+                cap=q.get("cap"), float_cap=fcap,
+            )
+    if not active:
+        return [], [], {}, {}, len(hk_list), 0
+
+    candidates = []
+    watch_candidates = []
+    bars_by_code = {}
+    scanned = 0
+    done = 0
+    total_active = len(active)
+    counter_lock = Lock()
+
+    def _proc_hk(item):
+        nonlocal done, scanned
+        s, q = item
+        code, name = s["code"], s["name"]
+        qday = q["day"]
+        cp = BARS_DIR / ("hk_" + code[:-3] + ".json")
+        cd = None
+        if cp.exists():
+            try:
+                cached = json.loads(cp.read_bytes())
+                if cached.get("adjusted"):
+                    last_d = cached["adjusted"][-1][0]
+                    if (pd.Timestamp(qday) - pd.Timestamp(last_d)).days <= 4:
+                        cd = cached
+            except (OSError, ValueError):
+                cd = None
+        if cd is None:
+            try:
+                cd = download_hk_two_year(code, start)
+                save(cp, cd)
+            except Exception:
+                cd = None
+        hit = None
+        ok = False
+        bars_live = None
+        if cd and cd.get("adjusted"):
+            bars_live, vol_live = _overlay_live_bar(cd["adjusted"], cd.get("volume") or {}, q)
+            if bars_live and bars_live[-1][0] == qday:
+                ok = True
+                hit = evaluate_bars(code, name, bars_live, vol_live, qday, include_watch=(code in existing_pool))
+                if hit:
+                    hit["source"] = "腾讯港股"
+                    hit["market"] = "HK"
+                    hit["industry"] = "港股"
+        with counter_lock:
+            done += 1
+            if ok:
+                scanned += 1
+            if hit:
+                if hit.get("pick"):
+                    candidates.append(hit)
+                else:
+                    watch_candidates.append(hit)
+                bars_by_code[code] = bars_live
+            if done % 25 == 0 or done == total_active:
+                _set_progress(
+                    f"正在扫描港股日线 {done}/{total_active}（初筛命中 {len(candidates)} 只）",
+                    done, total_active, len(candidates),
+                )
+
+    with ThreadPoolExecutor(10) as pool:
+        list(pool.map(_proc_hk, active))
+    return candidates, watch_candidates, bars_by_code, meta_hk, total_active, scanned
 
 
 def latest_trading_day():
@@ -322,12 +588,15 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             row["cap"] = preloaded_meta[code].get("cap")
             row["float_cap"] = preloaded_meta[code].get("float_cap")
             row["industry"] = preloaded_meta[code].get("industry", "")
+            row["market"] = preloaded_meta[code].get("market", "HK" if _is_hk(code) else "A")
         else:
             info = caps.get(code, {})
             row["cap"] = info.get("cap")
             row["float_cap"] = info.get("float_cap")
-        ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
-        apply_selection(row, day_str)
+            row["market"] = "HK" if _is_hk(code) else "A"
+        if not _is_hk(code):
+            ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
+        apply_selection(row, row.get("date") or day_str)
         if row["pick"]:
             cap_kept.append(row)
         else:
@@ -341,29 +610,32 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             row["cap"] = preloaded_meta[code].get("cap")
             row["float_cap"] = preloaded_meta[code].get("float_cap")
             row["industry"] = preloaded_meta[code].get("industry", "")
+            row["market"] = preloaded_meta[code].get("market", "HK" if _is_hk(code) else "A")
         else:
             info = caps.get(code, {})
             row["cap"] = info.get("cap")
             row["float_cap"] = info.get("float_cap")
-        ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
+            row["market"] = "HK" if _is_hk(code) else "A"
+        if not _is_hk(code):
+            ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
         watch_kept.append(row)
 
-    # 2. Turnover spike exclusion (only for candidates with prior_week >= 10%)
-    need_turnover = [r for r in cap_kept if r.get("prior_week", 0) >= 10 - 1e-10]
+    # 2. Turnover spike exclusion (A-shares only, for candidates with prior_week >= 10%)
+    need_turnover = [r for r in cap_kept if not _is_hk(r["code"]) and r.get("prior_week", 0) >= 10 - 1e-10]
     if need_turnover:
         _set_progress(f"正在核查 {len(need_turnover)} 只活跃股换手率…", total, total, len(cap_kept))
         def _run_turnover(row):
             b = bars_by_code.get(row["code"])
             if b:
                 check_turnover(row, b, row["code"])
-            apply_selection(row, day_str)
+            apply_selection(row, row.get("date") or day_str)
         with ThreadPoolExecutor(6) as pool:
             list(pool.map(_run_turnover, need_turnover))
     turnover_kept = [r for r in cap_kept if r["pick"]]
 
-    # 3. Major negative risks exclusion (reductions, unlocks, CSRC investigations, penalties, ST)
+    # 3. Major negative risks exclusion (A-shares only: reductions, unlocks, CSRC investigations, penalties, ST)
     risk_excluded = 0
-    risk_targets = {r["code"]: r["name"] for r in [*turnover_kept, *watch_kept]}
+    risk_targets = {r["code"]: r["name"] for r in [*turnover_kept, *watch_kept] if not _is_hk(r["code"])}
     if risk_targets:
         _set_progress(f"正在核查 {len(risk_targets)} 只候选及留池股重大利空公告…", total, total, len(turnover_kept))
         risk_day = max(day, datetime.now(CHINA_TIME).date())
@@ -436,8 +708,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
         if code not in reviewed_codes and code not in selected_codes and code in previous_rows:
             selected.append(dict(previous_rows[code], stale=True, retained=True, watch_only=True))
 
-    # 4. Enrich industry for surviving selected stocks
-    need_ind = [r["code"] for r in selected if not r.get("industry")]
+    # 4. Enrich industry for surviving selected A-share stocks
+    need_ind = [r["code"] for r in selected if not r.get("industry") and not _is_hk(r["code"])]
     if need_ind:
         _set_progress(f"正在补齐 {len(selected)} 只入选标的行业分类…", total, total, len(selected))
         industries = public_industries(need_ind)
@@ -501,35 +773,6 @@ def _build_sxdata(day, start):
         meta[ts] = info
         meta_by_code[code] = info
 
-    total_days = len(trade_days)
-    per_stock = {}
-    done_days = 0
-    counter_lock = Lock()
-
-    def fetch_one_day(td):
-        nonlocal done_days
-        iso = f"{td[:4]}-{td[4:6]}-{td[6:]}"
-        daily = sxfeed.api("daily", trade_date=td)
-        adj = sxfeed.api("adj_factor", trade_date=td)
-        adj_map = dict(zip(adj["ts_code"], pd.to_numeric(adj["adj_factor"], errors="coerce")))
-        rows_out = []
-        for r in daily.itertuples(index=False):
-            ts = r.ts_code
-            if ts not in meta:
-                continue
-            fac = adj_map.get(ts)
-            if fac is None or not math.isfinite(fac) or fac <= 0:
-                continue
-            rows_out.append((ts, iso, float(r.open), float(r.close), float(r.high), float(r.low), float(r.vol), float(fac)))
-        with counter_lock:
-            for ts, iso_d, o, c, h, l, v, fac in rows_out:
-                per_stock.setdefault(ts, []).append((iso_d, o, c, h, l, v, fac))
-            done_days += 1
-            _set_progress(f"下载全 A 股 2 年日线 {done_days}/{total_days} 个交易日", done_days, total_days, 0)
-
-    with ThreadPoolExecutor(6) as pool:
-        list(pool.map(fetch_one_day, trade_days))
-
     BARS_DIR.mkdir(parents=True, exist_ok=True)
     existing_pool = load_pool()
     candidates = []
@@ -537,36 +780,135 @@ def _build_sxdata(day, start):
     bars_by_code = {}
     scanned = 0
     total_stocks = len(meta)
-    for idx, (ts, info) in enumerate(meta.items(), 1):
-        series = per_stock.get(ts)
-        if not series:
-            continue
-        series.sort(key=lambda x: x[0])
-        if series[-1][0] != latest_iso:
-            continue
-        scanned += 1
-        last_fac = series[-1][6]
-        bars = []
-        vol_map = {}
-        for iso_d, o, c, h, l, v, fac in series:
-            ratio = fac / last_fac
-            bars.append([iso_d, o * ratio, c * ratio, h * ratio, l * ratio])
-            if math.isfinite(v) and v > 0:
-                vol_map[iso_d] = v
-        save(BARS_DIR / (info["code"] + ".json"),
-             dict(adjusted=bars, volume=vol_map, source=provider, start=str(start)))
-        in_pool = info["code"] in existing_pool
-        hit = evaluate_bars(info["code"], info["name"], bars, vol_map, latest_iso, include_watch=in_pool)
-        if hit:
-            hit["source"] = provider
-            if hit.get("pick"):
-                candidates.append(hit)
-            else:
-                watch_candidates.append(hit)
-            bars_by_code[info["code"]] = bars
-        if idx % 200 == 0 or idx == total_stocks:
-            _set_progress(f"正在匹配全形态条件 {idx}/{total_stocks}（初筛命中 {len(candidates)} 只）",
-                          idx, total_stocks, len(candidates))
+
+    # Fast path: if local BARS_DIR already holds >= 4000 stocks updated through latest_iso,
+    # reuse cached 2-year bars directly instead of re-downloading ~485 trading days (avoids rate limits).
+    cached_hits = 0
+    sample_codes = list(meta_by_code.keys())[:25]
+    for scode in sample_codes:
+        cp = BARS_DIR / (scode + ".json")
+        if cp.exists():
+            try:
+                cd = json.loads(cp.read_bytes())
+                if cd.get("adjusted") and cd["adjusted"][-1][0] == latest_iso:
+                    cached_hits += 1
+            except (OSError, ValueError):
+                pass
+    use_cached_bars = len(sample_codes) >= 20 and cached_hits >= int(len(sample_codes) * 0.8)
+
+    if use_cached_bars:
+        # Overlay live intraday quotes from Tencent qt.gtimg.cn so 12:00 / 14:00 scans use latest intraday bars
+        _set_progress(f"正在拉取全 A 股实时行情（{total_stocks} 只）…", 0, total_stocks, 0)
+        live_quotes = fetch_tencent_quotes([_tencent_symbol(c) for c in meta_by_code])
+        live_days = [q["day"] for q in live_quotes.values() if q.get("day")]
+        scan_iso = max(latest_iso, max(live_days)) if live_days else latest_iso
+        for code, info in meta_by_code.items():
+            q = live_quotes.get(_tencent_symbol(code))
+            if q and q.get("cap"):
+                info["cap"] = q["cap"]
+                if q.get("float_cap"):
+                    info["float_cap"] = q["float_cap"]
+        for idx, (ts, info) in enumerate(meta.items(), 1):
+            code = info["code"]
+            cp = BARS_DIR / (code + ".json")
+            if not cp.exists():
+                continue
+            try:
+                cd = json.loads(cp.read_bytes())
+            except (OSError, ValueError):
+                continue
+            bars = cd.get("adjusted") or []
+            vol_map = cd.get("volume") or {}
+            if not bars:
+                continue
+            q = live_quotes.get(_tencent_symbol(code))
+            if q:
+                bars, vol_map = _overlay_live_bar(bars, vol_map, q)
+            eval_day = bars[-1][0]
+            if eval_day < latest_iso:
+                continue
+            scanned += 1
+            in_pool = code in existing_pool
+            hit = evaluate_bars(code, info["name"], bars, vol_map, eval_day, include_watch=in_pool)
+            if hit:
+                hit["source"] = "腾讯实时+" + (cd.get("source") or provider) if (q and q["day"] >= latest_iso) else (cd.get("source") or provider)
+                hit["market"] = "A"
+                if hit.get("pick"):
+                    candidates.append(hit)
+                else:
+                    watch_candidates.append(hit)
+                bars_by_code[code] = bars
+            if idx % 200 == 0 or idx == total_stocks:
+                _set_progress(f"实时扫描全 A 股形态 {idx}/{total_stocks}（初筛命中 {len(candidates)} 只）",
+                              idx, total_stocks, len(candidates))
+    else:
+        scan_iso = latest_iso
+        total_days = len(trade_days)
+        per_stock = {}
+        done_days = 0
+        counter_lock = Lock()
+
+        def fetch_one_day(td):
+            nonlocal done_days
+            iso = f"{td[:4]}-{td[4:6]}-{td[6:]}"
+            daily = sxfeed.api("daily", trade_date=td)
+            adj = sxfeed.api("adj_factor", trade_date=td)
+            adj_map = dict(zip(adj["ts_code"], pd.to_numeric(adj["adj_factor"], errors="coerce")))
+            rows_out = []
+            for r in daily.itertuples(index=False):
+                ts = r.ts_code
+                if ts not in meta:
+                    continue
+                fac = adj_map.get(ts)
+                if fac is None or not math.isfinite(fac) or fac <= 0:
+                    continue
+                rows_out.append((ts, iso, float(r.open), float(r.close), float(r.high), float(r.low), float(r.vol), float(fac)))
+            with counter_lock:
+                for ts, iso_d, o, c, h, l, v, fac in rows_out:
+                    per_stock.setdefault(ts, []).append((iso_d, o, c, h, l, v, fac))
+                done_days += 1
+                _set_progress(f"下载全 A 股 2 年日线 {done_days}/{total_days} 个交易日", done_days, total_days, 0)
+
+        with ThreadPoolExecutor(3) as pool:
+            list(pool.map(fetch_one_day, trade_days))
+
+        for idx, (ts, info) in enumerate(meta.items(), 1):
+            series = per_stock.get(ts)
+            if not series:
+                continue
+            series.sort(key=lambda x: x[0])
+            if series[-1][0] != latest_iso:
+                continue
+            scanned += 1
+            last_fac = series[-1][6]
+            bars = []
+            vol_map = {}
+            for iso_d, o, c, h, l, v, fac in series:
+                ratio = fac / last_fac
+                bars.append([iso_d, o * ratio, c * ratio, h * ratio, l * ratio])
+                if math.isfinite(v) and v > 0:
+                    vol_map[iso_d] = v
+            save(BARS_DIR / (info["code"] + ".json"),
+                 dict(adjusted=bars, volume=vol_map, source=provider, start=str(start)))
+            in_pool = info["code"] in existing_pool
+            hit = evaluate_bars(info["code"], info["name"], bars, vol_map, latest_iso, include_watch=in_pool)
+            if hit:
+                hit["source"] = provider
+                if hit.get("pick"):
+                    candidates.append(hit)
+                else:
+                    watch_candidates.append(hit)
+                bars_by_code[info["code"]] = bars
+            if idx % 200 == 0 or idx == total_stocks:
+                _set_progress(f"正在匹配全形态条件 {idx}/{total_stocks}（初筛命中 {len(candidates)} 只）",
+                              idx, total_stocks, len(candidates))
+
+    # Also scan liquid Hong Kong main-board stocks with live quotes
+    hk_cands, hk_watch, hk_bars, hk_meta, hk_total, hk_scanned = _scan_hk_stocks(day, start, existing_pool)
+    candidates.extend(hk_cands)
+    watch_candidates.extend(hk_watch)
+    bars_by_code.update(hk_bars)
+    meta_by_code.update(hk_meta)
 
     previous_rows = {}
     if REPORT.exists():
@@ -575,11 +917,11 @@ def _build_sxdata(day, start):
         except (ValueError, OSError):
             previous_rows = {}
     selected, cap_ex, risk_ex = _finalize_candidates(
-        candidates, bars_by_code, pd.Timestamp(latest_iso).date(), total_stocks, scanned, True,
+        candidates, bars_by_code, pd.Timestamp(scan_iso).date(), total_stocks + hk_total, scanned + hk_scanned, True,
         meta_by_code, existing_pool=existing_pool, watch_candidates=watch_candidates,
         previous_rows=previous_rows,
     )
-    return latest_iso, total_stocks, scanned, selected, cap_ex, risk_ex, True
+    return scan_iso, total_stocks, scanned, selected, cap_ex, risk_ex, True, hk_total, hk_scanned
 
 
 def build(overwrite=True):
@@ -587,8 +929,10 @@ def build(overwrite=True):
     day = latest_trading_day()
     start = (pd.Timestamp(day) - pd.DateOffset(years=2)).date()
 
+    hk_total = 0
+    hk_scanned = 0
     if _sxdata_valid(day):
-        day_str, total, scanned, selected, cap_ex, risk_ex, relay = _build_sxdata(day, start)
+        day_str, total, scanned, selected, cap_ex, risk_ex, relay, hk_total, hk_scanned = _build_sxdata(day, start)
     else:
         relay = False
         _set_progress("正在获取全市场 A 股列表…", 0, 1, 0)
@@ -671,6 +1015,8 @@ def build(overwrite=True):
         day=day_str,
         universe=total,
         scanned=scanned,
+        hk_universe=hk_total,
+        hk_scanned=hk_scanned,
         rows=selected,
         retained_count=sum(1 for r in selected if r.get("retained")),
         cap_excluded_count=cap_ex,
@@ -708,7 +1054,8 @@ def snapshot(force=False):
         report["rows"] = [r for r in report["rows"] if not is_st(r.get("name"))]
         for r in report["rows"]:
             if not r.get("kline60"):
-                p = BARS_DIR / (r["code"] + ".json")
+                fname = ("hk_" + r["code"][:-3] + ".json") if _is_hk(r["code"]) else (r["code"] + ".json")
+                p = BARS_DIR / fname
                 if p.exists():
                     try:
                         d = json.loads(p.read_bytes())
@@ -716,7 +1063,7 @@ def snapshot(force=False):
                             r["kline60"] = make_kline(d["adjusted"], d.get("volume") or {}, 60)
                     except (OSError, ValueError):
                         pass
-    codes = dict.fromkeys(r["code"] for r in report.get("rows", []))
+    codes = dict.fromkeys(r["code"] for r in report.get("rows", []) if not _is_hk(r["code"]))
     profiles = load_profiles()
     report["profiles"] = {c: profiles[c] for c in codes if c in profiles}
     if not profile_lock.locked() and time.time() - profile_attempt > 60:

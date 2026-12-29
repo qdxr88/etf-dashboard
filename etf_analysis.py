@@ -486,6 +486,7 @@ def intraday_analysis(code, cutoff, now, adjustments, daily, bars=None):
     import pandas as pd
 
     try:
+        bar_attrs = dict(bars.attrs) if bars is not None else {}
         if bars is None:
             bars = intraday_prices(code, cutoff, require_cutoff=False, lookback_days=None, limit=720)
         bars = bars[bars["time"] <= now.replace(tzinfo=None)].copy()
@@ -512,7 +513,14 @@ def intraday_analysis(code, cutoff, now, adjustments, daily, bars=None):
                 grouped = slots.resample(f"{period}min", closed="right", label="right",
                                          offset=f"{start % period}min")
                 completed.append(grouped.last()[grouped.count() == period // 5])
-            signals.append(macd_cross(pd.concat(completed).sort_index()))
+            series = pd.concat(completed).sort_index() if completed else pd.Series(dtype=float)
+            if len(series) < 35 and f"m{period}" in bar_attrs:
+                raw_fb = bar_attrs[f"m{period}"]
+                fb = pd.Series([v for _, v in raw_fb], index=pd.DatetimeIndex([t for t, _ in raw_fb])).sort_index()
+                fb = fb[fb.index <= now.replace(tzinfo=None)]
+                if len(fb) > len(series):
+                    series = fb
+            signals.append(macd_cross(series))
         return tuple(signals), reversal
     except (ValueError, KeyError, OSError):
         return (None, None), "分时行情暂不可用"
