@@ -20,9 +20,11 @@ from stock_screen import (
     apply_selection,
     check_turnover,
     company_industry,
+    fetch_turnovers,
     load_profiles,
     market_caps,
     niuniugu_daily,
+    patch_live_kline60,
     pool_broken,
     positive_daily_values,
     profile_lock,
@@ -439,7 +441,7 @@ def evaluate_bars(code, name, bars, volume, day_str, *, include_watch=False):
     apply_selection(row, day_str)
     if not row["pick"] and not include_watch:
         return None
-    row["kline60"] = make_kline(bars, volume, 60)
+    row["kline60"] = make_kline(bars, volume, 180)
     row["kline15"] = row["kline60"][-15:]
     return row
 
@@ -451,7 +453,7 @@ def detect_duckhead(bars, volume):
     row = signals(bars, volume, "000001")
     if "老鸭头" not in row["patterns"]:
         return None
-    row["kline60"] = make_kline(bars, volume, 60)
+    row["kline60"] = make_kline(bars, volume, 180)
     row["kline15"] = row["kline60"][-15:]
     return row
 
@@ -579,6 +581,7 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
     _set_progress(f"正在核查 {len(all_to_check)} 只候选股的市值与筹码条件…", total, total, len(candidates))
     missing_caps = [r["code"] for r in all_to_check if r["code"] not in preloaded_meta]
     caps = market_caps(day_str, dict.fromkeys(missing_caps)) if missing_caps else {}
+    turnovers = fetch_turnovers([r["code"] for r in all_to_check])
     cap_kept = []
     watch_kept = []
     cap_excluded = 0
@@ -594,6 +597,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             row["cap"] = info.get("cap")
             row["float_cap"] = info.get("float_cap")
             row["market"] = "HK" if _is_hk(code) else "A"
+        if code in turnovers:
+            row["turnover"] = turnovers[code]
         if not _is_hk(code):
             ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
         apply_selection(row, row.get("date") or day_str)
@@ -1053,16 +1058,17 @@ def snapshot(force=False):
     if report.get("rows"):
         report["rows"] = [r for r in report["rows"] if not is_st(r.get("name"))]
         for r in report["rows"]:
-            if not r.get("kline60"):
+            if not r.get("kline60") or len(r["kline60"]) < 180:
                 fname = ("hk_" + r["code"][:-3] + ".json") if _is_hk(r["code"]) else (r["code"] + ".json")
                 p = BARS_DIR / fname
                 if p.exists():
                     try:
                         d = json.loads(p.read_bytes())
                         if d.get("adjusted"):
-                            r["kline60"] = make_kline(d["adjusted"], d.get("volume") or {}, 60)
+                            r["kline60"] = make_kline(d["adjusted"], d.get("volume") or {}, 180)
                     except (OSError, ValueError):
                         pass
+        patch_live_kline60(report["rows"])
     codes = dict.fromkeys(r["code"] for r in report.get("rows", []) if not _is_hk(r["code"]))
     profiles = load_profiles()
     report["profiles"] = {c: profiles[c] for c in codes if c in profiles}

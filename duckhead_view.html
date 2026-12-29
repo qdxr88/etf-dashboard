@@ -53,7 +53,7 @@
 #duck-export{border-radius:0 7px 7px 0;background:#123232;border-color:#36776e;color:var(--accent);font-weight:600}
 #duck-export:hover:not(:disabled){background:#1b4947}
 #duck-export:disabled{opacity:.5;cursor:default}
-#duck-kline-tip{position:fixed;z-index:43;pointer-events:none;width:560px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000a;font-size:12px}
+#duck-kline-tip{position:fixed;z-index:43;pointer-events:none;width:680px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000a;font-size:12px}
 #duck-kline-tip .kt-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
 #duck-kline-tip .kt-head b{color:var(--accent);font-size:14px}
 #duck-kline-tip .kt-head span{color:var(--muted)}
@@ -62,7 +62,7 @@
 @media(max-width:760px){#duck-update{margin-top:12px}#duckhead-view .toolbar{padding:10px}#duck-search{flex:1 1 160px;min-width:0}}
 </style>
 <header>
-<div><h1>纯体态选妃</h1><p>全 A 股 + 港股近 2 年日线实时扫描（交易日 12:00 / 14:00 自动刷新）· 悬停股票列看近 60 日 K 线，悬停筹码列看筹码结构图</p></div>
+<div><h1>纯体态选妃</h1><p>全 A 股 + 港股近 2 年日线实时扫描（交易日 12:00 / 14:00 自动刷新）· 悬停股票列看近 180 日 K 线，悬停筹码列看筹码结构图</p></div>
 <button type="button" id="duck-update">手动刷新全市场(A+港股)</button>
 </header>
 <p id="duck-meta" role="status"></p>
@@ -112,7 +112,7 @@
 <div id="duck-chip-popover" role="tooltip" aria-label="筹码分布结构图" hidden></div>
 <details><summary>条件筛选规则与数据说明</summary>
 <p><b>数据独立存储与定时实时扫描</b>　全量扫描沪深北非 ST / 退市 A 股（~5100 只）+ 港股主板活跃标的（市值 30–5000 亿港币），盘中叠加腾讯实时行情获取最新价量，缓存与结果单独保存在 <code>.sx-cache/duckhead/</code>。交易日 <b>12:00</b> 与 <b>14:00</b> 自动运行一次，也可随时点击右上角手动刷新。</p>
-<p><b>统一形态、底部倍量横盘、上升通道回踩、盘中健康回踩、低位试盘消化、超跌远离套牢与留池观察规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部排除规则（含 <b>3 日涨 ≥ 20%</b> 与 <b>20 日涨 ≥ 20%</b> 硬排除；科创板未盈利 <code>-U/-UW</code> 创新药/科技股豁免业绩亏损排雷，仍保留减持/解禁/立案/质押等排雷）：包括<b>趋势线回踩</b>（近一年内 ≥ 3 个阶段性低点近似落在同一条水平/上升支撑趋势线上、期间未有效跌破，现价再次回落至趋势线附近，如华大九天形态）、<b>中枢下沿止跌</b>（45–60 日形成明显三段重叠水平震荡中枢、箱幅 12%–35%，回踩至中枢下沿 30% 区域且不破箱底收阳止跌，如立讯精密形态）、<b>中阳横盘放量上攻</b>（中/大阳放量起涨后横盘缩量蓄势 6–22 日、再温和放量上攻且未透支，如海量数据形态）、<b>底部特殊数字</b>（近 60 日阶段低点落在近 10 日内且精确出现豹子号/重复/对称/顺子/整十整百价，如 222.00、18.88、12.12，止跌且未透支）、<b>盘中健康回踩</b>（放量突破后 1–3 日盘中急探 ≥ 3% 回踩前支撑拉出长下影收阳承接、量能较前日缩量且未透支，如盛和资源形态）、<b>底部倍量横盘</b>（历史分位 ≤ 35% 且未透支，近 3–8 日出现 ≥ 2 倍量启动后窄幅横盘约一周且不破启动低点，如普联软件形态）、<b>上升通道回踩</b>（近 25 日高低点稳步抬高、旗形/通道内缩量回踩下沿不破前低，如泰凌微形态）、<b>低位试盘消化</b>（历史分位 ≤ 35% 且前期未涨，放巨量 ≥ 2 倍通过长上影释放抛压或高开低走消化套牢盘，如益方生物形态）、<b>超跌远离套牢</b>（连续大跌打出空间：10 日跌 ≥ 10% 或 20 日跌 ≥ 12%、60 日跌 ≥ 15% 或回撤 ≥ 18%、BIAS20 ≤ -7%、抛压趋缓且 Tushare 筹码距上方压力位空间 ≥ 15%）、<b>N字前两笔</b>（近 2–10 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 1%–15% 不破关键支撑；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 标记<b>N字止跌确认</b>）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：入选标的自动进入独立观察池（<code>.sx-cache/duckhead/pool.json</code>），普通形态留池观察 <b>5 个交易日</b>，底部倍量横盘、上升通道回踩、N 字、低位试盘消化、超跌远离套牢及缩量蓄势类形态留池观察 <b>10 个交易日</b>；期间触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则自动移出。</p>
+<p><b>统一形态、底部倍量横盘、上升通道回踩、盘中健康回踩、低位试盘消化、超跌远离套牢与留池观察规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部排除规则（含 <b>3 日涨 ≥ 20%</b> 与 <b>20 日涨 ≥ 20%</b> 硬排除；科创板未盈利 <code>-U/-UW</code> 创新药/科技股豁免业绩亏损排雷，仍保留减持/解禁/立案/质押等排雷）：包括<b>趋势线回踩</b>（近一年内 ≥ 3 个阶段性低点近似落在同一条水平/上升支撑趋势线上、期间未有效跌破，现价再次回落至趋势线附近，如华大九天形态）、<b>中枢下沿止跌</b>（45–60 日形成明显三段重叠水平震荡中枢、箱幅 12%–35%，回踩至中枢下沿 30% 区域且不破箱底收阳止跌，如立讯精密形态）、<b>中阳横盘放量上攻</b>（中/大阳放量起涨后横盘缩量蓄势 6–22 日、再温和放量上攻且未透支，如海量数据形态）、<b>底部特殊数字</b>（近 60 日阶段低点落在近 10 日内且精确出现豹子号/重复/对称/顺子/整十整百价，如 222.00、18.88、12.12，止跌且未透支）、<b>盘中健康回踩</b>（放量突破后 1–3 日盘中急探 ≥ 3% 回踩前支撑拉出长下影收阳承接、量能较前日缩量且未透支，如盛和资源形态）、<b>底部倍量横盘</b>（历史分位 ≤ 35% 且未透支，近 3–8 日出现 ≥ 2 倍量启动后窄幅横盘约一周且不破启动低点，如普联软件形态）、<b>上升通道回踩</b>（近 25 日高低点稳步抬高、旗形/通道内缩量回踩下沿不破前低，如泰凌微形态）、<b>低位试盘消化</b>（历史分位 ≤ 35% 且前期未涨，放巨量 ≥ 2 倍通过长上影释放抛压或高开低走消化套牢盘，如益方生物形态）、<b>超跌远离套牢</b>（连续大跌打出空间：10 日跌 ≥ 10% 或 20 日跌 ≥ 12%、60 日跌 ≥ 15% 或回撤 ≥ 18%、BIAS20 ≤ -7%、抛压趋缓且 Tushare 筹码距上方压力位空间 ≥ 15%）、<b>N字前两笔</b>（近 2–10 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 1%–15% 不破关键支撑；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 标记<b>N字止跌确认</b>）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：已入选标的自动进入独立观察池（<code>.sx-cache/duckhead/pool.json</code>）先保存 <b>3 个交易日</b>，超过 3 个交易日且确认不再符合技术与量价条件后自动删除；期间触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则提前移出。</p>
 <p><b>历史位置百分比</b>　按该股近 2 年复权收盘价不高于当前收盘价的交易日占比计算，≥ 80% 已自动排除，越低代表所处位置越低。</p>
 </details>
 <script>
@@ -132,6 +132,7 @@
   const money = n => n.toFixed(2), pct = n => n.toFixed(2) + '%', yes = b => b ? '是' : '否';
   const columns = [
     ['name', '股票'],
+    ['entry_day', '入选日期'],
     ['patterns', '命中条件', v => (v || []).join(' · ') || '—'],
     ['winner_rate', '筹码位置'],
     ['industry', '行业'],
@@ -301,13 +302,13 @@
   function renderKlineSvg(row) {
     const bars = row.kline60 || row.kline30 || row.kline15 || [];
     if (!bars.length) return '';
-    const W = 532, H = 210, padL = 46, padR = 10, padT = 12, kH = 128, vTop = 150, vH = 42;
+    const W = 652, H = 220, padL = 46, padR = 10, padT = 12, kH = 136, vTop = 158, vH = 44;
     const highs = bars.map(b => b[3]), lows = bars.map(b => b[4]), vols = bars.map(b => b[5] || 0);
     const maxP = Math.max(...highs), minP = Math.min(...lows);
     const spanP = maxP - minP || 1;
     const maxV = Math.max(...vols, 1);
     const step = (W - padL - padR) / bars.length;
-    const bw = Math.max(2.5, Math.min(8, step * 0.68));
+    const bw = Math.max(1.5, Math.min(8, step * 0.68));
     const yP = p => padT + (maxP - p) / spanP * kH;
     const parts = [];
     for (const [val, y] of [[maxP, padT], [(maxP + minP) / 2, padT + kH / 2], [minP, padT + kH]]) {
@@ -334,7 +335,7 @@
   }
 
   function positionKlineTip(x, y) {
-    const w = klineTip.offsetWidth || 560, h = klineTip.offsetHeight || 266;
+    const w = klineTip.offsetWidth || 680, h = klineTip.offsetHeight || 276;
     const left = Math.max(10, x + w + 24 < innerWidth ? x + 16 : x - w - 16);
     const top = Math.max(10, Math.min(y - 20, innerHeight - h - 10));
     klineTip.style.left = left + 'px';
@@ -544,14 +545,20 @@
           td.append(btn);
           continue;
         }
+        if (key === 'entry_day') {
+          td.textContent = r.entry_day || data.day || '—';
+          if (r.watch_only) {
+            const sub = document.createElement('small');
+            sub.textContent = '留池 ' + (r.watch_days ?? 0) + '/' + (r.watch_limit ?? 3) + '日';
+            td.append(sub);
+          }
+        }
         if (key === 'name') {
           const small = document.createElement('small');
           let suffix = '';
           if (r.watch_only) {
             const g = r.watch_gain != null ? ' · 较入选 ' + (r.watch_gain > 0 ? '+' : '') + r.watch_gain.toFixed(1) + '%' : '';
-            suffix = ' · 留池观察 ' + (r.watch_days ?? 0) + '/' + (r.watch_limit ?? 10) + '日' + (r.entry_day ? '（' + r.entry_day.slice(5) + ' 入选' + g + '）' : '');
-          } else if (r.entry_day && r.entry_day !== data.day) {
-            suffix = ' · ' + r.entry_day.slice(5) + ' 入选';
+            suffix = ' · 留池 ' + (r.watch_days ?? 0) + '/' + (r.watch_limit ?? 3) + '日' + g;
           }
           small.textContent = r.code + suffix;
           td.append(small);

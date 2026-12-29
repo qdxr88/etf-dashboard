@@ -189,6 +189,15 @@ class Dashboard(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def sectors(self, force=False):
+        from sector_screen import snapshot
+        payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def log_request(self, *args):
         if self.path != "/status":
             super().log_request(*args)
@@ -200,6 +209,8 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.duckhead()
         if self.headers.get("Host") == HOST and self.path == "/backtest":
             return self.backtest()
+        if self.headers.get("Host") == HOST and self.path == "/sectors":
+            return self.sectors()
         if self.headers.get("Host") == HOST and self.path == "/status":
             self.send_response(200)
             self.send_header("Cache-Control", "no-store")
@@ -221,19 +232,22 @@ class Dashboard(BaseHTTPRequestHandler):
         content = content.replace(b'main{max-width:1450px;margin:auto;padding:38px clamp(14px,4vw,54px)',
                                   b'main{width:100%;margin:auto;padding:38px clamp(10px,2vw,48px)', 1)
         if not snapshot and b'<div id="stocks-view"' in content and b'<div id="etf-view">' in content:
-            from etf_analysis import DASHBOARD, backtest_view, duckhead_view, stock_view
+            from etf_analysis import DASHBOARD, backtest_view, duckhead_view, sector_view, stock_view
             start = content.index(b'<div id="stocks-view"')
             end = content.index(b'<div id="etf-view">', start)
-            content = content[:start] + (stock_view() + duckhead_view() + backtest_view()).encode() + content[end:]
+            content = content[:start] + (stock_view() + duckhead_view() + sector_view() + backtest_view()).encode() + content[end:]
             if b'href="#duckhead"' not in content:
                 content = content.replace(b'<a href="#stocks">\xe4\xb8\xaa\xe8\x82\xa1</a>',
-                                          '<a href="#stocks">钱+体态选妃</a>\n<a href="#duckhead">纯体态选妃</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
+                                          '<a href="#stocks">钱+体态选妃</a>\n<a href="#duckhead">纯体态选妃</a>\n<a href="#sectors">板块追踪</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
             else:
                 content = content.replace('<a href="#stocks">个股</a>'.encode(), '<a href="#stocks">钱+体态选妃</a>'.encode(), 1)
                 content = content.replace('<a href="#duckhead">老鸭头</a>'.encode(), '<a href="#duckhead">纯体态选妃</a>'.encode(), 1)
-                if b'href="#backtest"' not in content:
+                if b'href="#sectors"' not in content:
                     content = content.replace('<a href="#duckhead">纯体态选妃</a>'.encode(),
-                                              '<a href="#duckhead">纯体态选妃</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
+                                              '<a href="#duckhead">纯体态选妃</a>\n<a href="#sectors">板块追踪</a>'.encode(), 1)
+                if b'href="#backtest"' not in content:
+                    content = content.replace('<a href="#sectors">板块追踪</a>'.encode(),
+                                              '<a href="#sectors">板块追踪</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
             new_script = DASHBOARD.split('function showMarket()', 1)[1].split('const query =', 1)[0]
             old_start = content.find(b'function showMarket()')
             old_end = content.find(b'const query =', old_start)
@@ -241,13 +255,14 @@ class Dashboard(BaseHTTPRequestHandler):
                 content = content[:old_start] + ('function showMarket()' + new_script).encode() + content[old_end:]
         if not snapshot and b'id="stocks-view"' not in content:
             # A saved closing report may predate market navigation.
-            from etf_analysis import DASHBOARD, backtest_view, duckhead_view, stock_view
+            from etf_analysis import DASHBOARD, backtest_view, duckhead_view, sector_view, stock_view
             nav = DASHBOARD.split('<main>', 1)[1].split('<header>', 1)[0]
             script = DASHBOARD.split('function showMarket()', 1)[1].split('const query =', 1)[0]
             styles = DASHBOARD.split('.market-tabs{', 1)[1].split('header{', 1)[0]
             content = content.replace(b'</style>', ('.market-tabs{' + styles + '</style>').encode(), 1)
             injected = (nav.replace('__STOCK_VIEW__', stock_view())
                         .replace('__DUCKHEAD_VIEW__', duckhead_view())
+                        .replace('__SECTOR_VIEW__', sector_view())
                         .replace('__BACKTEST_VIEW__', backtest_view()))
             content = content.replace(b'<main>', b'<main>' + injected.encode(), 1)
             content = content.replace(b'</main>', ('</div></main><script>function showMarket()' +
@@ -299,6 +314,9 @@ class Dashboard(BaseHTTPRequestHandler):
         if (self.path == "/backtest" and self.headers.get("Host") == HOST
                 and self.headers.get("Origin") == URL and self.headers.get("X-ETF-Refresh") == "1"):
             return self.backtest(force=True)
+        if (self.path == "/sectors" and self.headers.get("Host") == HOST
+                and self.headers.get("Origin") == URL and self.headers.get("X-ETF-Refresh") == "1"):
+            return self.sectors(force=True)
         if not self.allowed() or self.headers.get("X-ETF-Refresh") != "1":
             return self.send_error(403)
         if not refresh_window(datetime.now(CHINA_TIME)):

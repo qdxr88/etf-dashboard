@@ -17,7 +17,7 @@
 #industry-plot .stock-legend div:is(:hover,:focus-visible){color:var(--accent);background:#21343e}
 #industry-tip{position:fixed;z-index:30;pointer-events:none;width:min(380px,calc(100vw - 20px));padding:14px 16px;background:#152631;border:1px solid #46616e;border-radius:12px;box-shadow:0 12px 36px #0008;font-size:13px;line-height:1.65;white-space:pre-line}
 #chip-popover{position:fixed;z-index:42;pointer-events:none;width:min(360px,calc(100vw - 20px));padding:14px 16px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12.5px;line-height:1.6}
-#stock-kline-tip{position:fixed;z-index:43;pointer-events:none;width:560px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12px}
+#stock-kline-tip{position:fixed;z-index:43;pointer-events:none;width:680px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12px}
 #stock-kline-tip .kt-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
 #stock-kline-tip .kt-head b{color:var(--accent);font-size:14px}
 #stock-kline-tip .kt-head span{color:var(--muted)}
@@ -128,14 +128,14 @@
 </div>
 <div id="industry-tip" role="tooltip" hidden></div>
 <div id="chip-popover" role="tooltip" aria-label="筹码分布与上方套牢区" hidden></div>
-<div id="stock-kline-tip" role="tooltip" aria-label="近 60 日 K 线蜡烛图" hidden></div>
+<div id="stock-kline-tip" role="tooltip" aria-label="近 180 日 K 线蜡烛图" hidden></div>
 <p class="chart-note">总市值优先取自 Tushare MCP，区间含下限、不含上限。市值分布仅反映公司规模，无法单独判断机构或游资参与情况。</p>
 <div class="table-wrap" tabindex="0" aria-label="个股条件匹配结果">
 <table aria-label="个股筛选结果"><thead><tr></tr></thead><tbody></tbody></table>
 <p id="stock-empty" class="muted" hidden style="padding:26px;text-align:center"></p>
 </div></div>
 <details><summary>条件筛选规则与数据说明</summary>
-<p>每次刷新对主买与主力净流入四榜取并集按代码去重，并与历史观察池合并复核。最新日线命中形态（含「N字前两笔」：近 2–10 日大阳/涨停放量启动 + 缩量回调 1%–15% 不破实体半位/开盘价/20日线；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 时标记「N字止跌确认」）且量价资金共振、未触发排雷的标的入池。<b>留池复核</b>　落榜或暂时没有新信号均可留池，不按天数到期。每次复核原有排雷条件及最新日线。较入选价下跌至少 8%，或连续两个交易日价格低于各自 20 日均线超过 3%，则移出。行情缺失时保留旧记录，标记待复核。</p>
+<p>每次刷新对主买与主力净流入四榜取并集按代码去重，并与历史观察池合并复核。最新日线命中形态（含「N字前两笔」：近 2–10 日大阳/涨停放量启动 + 缩量回调 1%–15% 不破实体半位/开盘价/20日线；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 时标记「N字止跌确认」）且量价资金共振、未触发排雷的标的入池。<b>留池复核</b>　已入选标的先保存 <b>3 个交易日</b>，若超过 3 个交易日且确认不再符合技术与量价条件则移出；期间每次复核原有排雷条件及最新日线，若触发排雷、较入选价下跌 ≥ 8%，或连续两日低于 20 日均线超 3%，则提前移出。行情缺失时保留旧记录，标记待复核。</p>
 <p><b>排除规则</b>　以下任意一条成立即排除。前两条规则的 5 日均值不含当日。数据不足时跳过对应规则，原榜单保留命中条件和排除原因。</p>
 <p>① 近 10 个交易日累计涨幅 ≥ 20%，且当日成交量 ≥ 前 5 日均量的 3 倍。</p>
 <p>② 截至前一交易日，近 5 个交易日累计涨幅 ≥ 10%，且当日换手率 ≥ 前 5 日平均换手率的 2 倍。换手率取自牛牛股日线。</p>
@@ -148,7 +148,7 @@
 <p>⑨ 近 60 个交易日累计涨幅达到 50%，且收盘价达到同期最高价的 90% 时排除。高点以 .33 结尾时附加标记，尾数本身不触发排除。</p>
 <p>⑩ 三年分位达到 80% 即排除。下载近 3 年日线，统计近 3 年内复权收盘价不高于当前收盘价的交易日占比。上市不足 3 年时按实际可用日线计算，日线不足 61 根时不计算分位。</p>
 <p>⑪ 重大利空排除（Tushare + 互联网公告与财报）。在技术形态与资金筛选后，自动复核：未来 30 天内大规模减持（≥ 1%）或近 30 天减持公告、限售股解禁日前后 30 天内、证监会立案调查未结案、近 90–180 天行政处罚/证监局警示函/责令改正/监管警示、近 90 天重大合作或定增终止、近 120 天股东股份司法冻结或业绩预亏、最新财报/单季归母净利亏损或同比大降（累计 ≥ 35% / 单季 ≥ 40%，但因汇兑损失或公允价值变动亏损导致的下滑/亏损在加回税后影响后达标则予以豁免）、高质押（≥ 30%）、退市/破产重整及 ST / *ST 标的均直接排除。</p>
-<p>⑫ 流通市值低于 30 亿元、总市值低于 30 亿元或达到 5000 亿元及以上即排除。按腾讯行情流通市值与总市值计算，市值数据缺失时跳过对应项。</p>
+<p>⑫ 流通市值低于 30 亿元、总市值低于 30 亿元或达到 5000 亿元及以上即排除；股价低于 <b>5 元</b> 或日换手率低于 <b>0.5%</b> 的标的直接排除（两个选妃页面均生效）。</p>
 <p><b>横盘挖坑首阳</b>　先看连续 60 日，收盘价最高比最低高不超过 20%，首尾各 10 日均价变化不超过 8%。随后 15 日内挖坑，前收盘低于平台下沿至少 5%，当日开盘距这 16 日最低价不超过 5%。跌破下沿 5% 后，首根实体涨幅至少 3% 且收涨的阳线，成交量比前 5 日均量增加至少 30%，才在个股页顶部提醒。只提醒当日入选股，首根未放量也不在后续阳线补报。</p>
 <p>以下是对示意图的量化近似。放量默认取成交量达到此前 5 日均量的 1.5 倍，倍量取 2 倍。大阳或大阴按实体相对开盘价至少 3% 计算。只比较量价，不判断基本面、消息面或资金意图。</p>
 <p><b>趋势</b>　首次回踩要求 5、10、20、60 日均线依次降低且同时上行发散，低点进入 10 或 20 日线附近并收复判断。金叉起步看 5 日线上穿 10 日线且收涨，金叉共振另需近 5 日内 MACD 金叉和当日突破 20 日平台。周线突破按最近两个已收完的周五周线收盘从下方上穿 60 周均线，少于 61 周跳过此项。</p>
@@ -193,7 +193,7 @@
   const flowFilter=find('#flow-filter');
   const multiple=v=>v.toFixed(2)+'×';
   const columns = [
-    ['name','股票'],['patterns','命中条件',v=>v.join(' · ')||'—'],['flow_state','资金与量价'],
+    ['name','股票'],['entry_day','入选日期'],['patterns','命中条件',v=>v.join(' · ')||'—'],['flow_state','资金与量价'],
     ['winner_rate','筹码压力区',v=>'获利 '+v.toFixed(1)+'%'],
     ['flow_ratio1','1 日主力净额占流通市值',pct],['active_ratio1','1 日主买净额占流通市值',pct],
     ['flow_ratio','3 日主力净额占流通市值',pct],['active_ratio3','3 日主买净额占流通市值',pct],
@@ -238,13 +238,13 @@
 
   function renderKline60Svg(bars) {
     if (!bars || !bars.length) return '';
-    const W = 532, H = 210, padL = 46, padR = 10, padT = 12, kH = 128, vTop = 150, vH = 42;
+    const W = 652, H = 220, padL = 46, padR = 10, padT = 12, kH = 136, vTop = 158, vH = 44;
     const highs = bars.map(b => b[3]), lows = bars.map(b => b[4]), vols = bars.map(b => b[5] || 0);
     const maxP = Math.max(...highs), minP = Math.min(...lows);
     const spanP = maxP - minP || 1;
     const maxV = Math.max(...vols, 1);
     const step = (W - padL - padR) / bars.length;
-    const bw = Math.max(2.5, Math.min(8, step * 0.68));
+    const bw = Math.max(1.5, Math.min(8, step * 0.68));
     const yP = p => padT + (maxP - p) / spanP * kH;
     const parts = [];
     for (const [val, y] of [[maxP, padT], [(maxP + minP) / 2, padT + kH / 2], [minP, padT + kH]]) {
@@ -271,7 +271,7 @@
   }
 
   function positionKlineTip(x, y) {
-    const w = klineTip.offsetWidth || 560, h = klineTip.offsetHeight || 266;
+    const w = klineTip.offsetWidth || 680, h = klineTip.offsetHeight || 276;
     const left = Math.max(10, x + w + 24 < innerWidth ? x + 16 : x - w - 16);
     const top = Math.max(10, Math.min(y - 20, innerHeight - h - 10));
     klineTip.style.left = left + 'px';
@@ -537,7 +537,7 @@
     }
     const visible = key => {
       if (days==='selected') return true;
-      if (key==='winner_rate') return false;
+      if (key==='winner_rate' || key==='entry_day') return false;
       if (days==='buy1' || days==='rows') return !['flow_ratio','active_ratio3','ret3'].includes(key);
       return !['flow_ratio1','active_ratio1','ret1'].includes(key);
     };
@@ -579,18 +579,25 @@
           if (r.stale) td.textContent='待复核 · '+r.date;
           if (r.sessions<3) td.append(' · 仅有 '+r.sessions+' 日');
         }
+        if (key==='entry_day') {
+          const d = r.entry_day || data.day || '—';
+          td.textContent = d;
+          if (r.watch_only) {
+            const sub = document.createElement('small');
+            sub.textContent = '留池 ' + (r.watch_days ?? 0) + '/' + (r.watch_limit ?? 3) + '日';
+            td.append(sub);
+          }
+        }
         if (key==='name') {
           const code = document.createElement('small');
           let suffix = '';
           if (r.watch_only) {
             const g = r.watch_gain!=null ? ' · 较入选 '+(r.watch_gain>0?'+':'')+r.watch_gain.toFixed(1)+'%' : '';
-            suffix = ' · 留池观察 '+(r.watch_days??0)+'日'+(r.entry_day?'（'+r.entry_day.slice(5)+' 入选'+g+'）':'');
+            suffix = ' · 留池 '+(r.watch_days??0)+'/'+(r.watch_limit??3)+'日'+(g||'');
           } else {
             if (r.periods) suffix = r.periods.length ? ' · '+r.periods.join(' / ')+' 日' : ' · 留池';
-            if (days==='selected' && r.entry_day && (r.retained || r.entry_day!==data.day))
-              suffix += '（'+r.entry_day.slice(5)+' 入选）';
           }
-          if (days!=='selected') suffix=' · 第 '+r.rank+' 名'; else if(!r.watch_only) suffix=' · 本次通过'+(r.entry_day?' · '+r.entry_day.slice(5)+' 入池':'');
+          if (days!=='selected') suffix=' · 第 '+r.rank+' 名'; else if(!r.watch_only) suffix=' · 本次通过';
           code.textContent = r.code + suffix;
           td.append(code);
           if (days==='selected' && (r.kline60 || r.kline30)?.length) {
@@ -664,6 +671,8 @@
               const {kind,peak,highs}=r.special_high;
               notes.push('已排除 · 20 日最高价 '+money(peak)+' 元（'+kind+'）· '+highs.length+' 次冲高至 '+highs.map(money).join('、')+' 元');
             }
+            if (r.price_excluded) notes.push('已排除 · 现价 '+money(r.price)+' 元，低于 5 元门槛');
+            if (r.low_turnover_excluded) notes.push('已排除 · 换手率 '+pct(r.turnover)+'，低于 0.5% 门槛');
             if (r.surge3_excluded) notes.push('已排除 · 近 3 日涨 '+pct(r.ret3)+'，达到 3 日 20% 急拉上限');
             if (r.month_excluded) notes.push('已排除 · 近 20 日涨 '+pct(r.gain20)+'，达到月涨幅上限');
             if (r.overhead_excluded) {

@@ -450,7 +450,7 @@ class StockScreenTest(unittest.TestCase):
         self.assertEqual(by_code["000004"]["entry_day"], "2026-12-22")
         self.assertTrue(by_code["000005"]["retained"])
         self.assertTrue(by_code["000005"]["watch_only"])
-        self.assertEqual(by_code["000005"]["watch_limit"], 10)
+        self.assertEqual(by_code["000005"]["watch_limit"], 3)
         self.assertNotIn("000006", by_code)
 
     def test_n_first_two_legs_and_watch_retention(self):
@@ -476,33 +476,34 @@ class StockScreenTest(unittest.TestCase):
         self.assertTrue(confirm)
 
         bars = [[f"2026-12-{i:02d}", 10.0, 10.0, 10.0, 10.0] for i in range(1, 22)]
-        # Within 10d window & mild -4% pullback -> retain
+        # Within 3-day window & mild -4% pullback -> retain
         keep, days, lim, gain = sp.should_retain_watch(
             {"price": 9.6, "excluded": False, "pick": False},
-            {"entry_day": "2026-12-15", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
+            {"entry_day": "2026-12-18", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
             bars,
         )
         self.assertTrue(keep)
-        self.assertEqual(lim, 10)
+        self.assertEqual(days, 3)
+        self.assertEqual(lim, 3)
         # Drop > 8% -> stop-loss exit
         keep2, *_ = sp.should_retain_watch(
             {"price": 9.1, "excluded": False, "pick": False},
-            {"entry_day": "2026-12-15", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
+            {"entry_day": "2026-12-18", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
             bars,
         )
         self.assertFalse(keep2)
-        # Ordinary pattern > 5 trading days -> time-window exit
+        # Beyond 3 trading days without fresh pattern/volume-price pick -> exit
         keep3, _, lim3, _ = sp.should_retain_watch(
             {"price": 9.8, "excluded": False, "pick": False},
-            {"entry_day": "2026-12-10", "entry_price": 10.0, "entry_patterns": ["阳包阴"]},
+            {"entry_day": "2026-12-17", "entry_price": 10.0, "entry_patterns": ["阳包阴"]},
             bars,
         )
         self.assertFalse(keep3)
-        self.assertEqual(lim3, 5)
+        self.assertEqual(lim3, 3)
         # +21% rally without new pattern -> take-profit exit
         keep4, *_ = sp.should_retain_watch(
             {"price": 12.1, "excluded": False, "pick": False},
-            {"entry_day": "2026-12-15", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
+            {"entry_day": "2026-12-18", "entry_price": 10.0, "entry_patterns": [sp.N_TWO_LEGS]},
             bars,
         )
         self.assertFalse(keep4)
@@ -814,19 +815,26 @@ class StockScreenTest(unittest.TestCase):
             self.assertEqual([x.args[0] for x in rank.call_args_list],[1,3])
 
     def test_review_without_rank_or_expiry(self):
-        row = dict(code="600000",price=10,patterns=[],pick=False,rank=501,date="2026-12-28")
-        info = dict(entry_day="2026-11-01",entry_price=10,entry_patterns=["金叉起步"])
-        bars = [[str(d.date()),10,10,10,10] for d in pd.bdate_range(end=row["date"],periods=25)]
+        row = dict(code="600000", price=10, patterns=[], pick=False, rank=501, date="2026-12-28")
+        bars = [[str(d.date()), 10, 10, 10, 10] for d in pd.bdate_range(end=row["date"], periods=25)]
+        # Within 3 trading days after entry_day -> retained as watch_only
+        info = dict(entry_day=bars[-4][0], entry_price=10, entry_patterns=["金叉起步"])
         def review():
-            return selected_rows([],[],[],[row],{"600000":info},row["date"],{"600000":bars})
-        self.assertTrue(review()[0]["watch_only"])
+            return selected_rows([], [], [], [row], {"600000": info}, row["date"], {"600000": bars})
+        res = review()
+        self.assertTrue(res and res[0]["watch_only"] and res[0]["watch_days"] == 3 and res[0]["watch_limit"] == 3)
+        # After > 3 trading days without fresh pattern/flow pick -> removed
+        info["entry_day"] = bars[-5][0]
+        self.assertFalse(review())
+        # Within 3 trading days, breaking MA20 two days in a row or dropping >= 8% exits immediately
+        info["entry_day"] = bars[-4][0]
         row["price"] = bars[-1][2] = 9.6
         self.assertTrue(review())
         bars[-2][2] = 9.6
         self.assertFalse(review())
         info["entry_day"] = row["date"]
         self.assertTrue(review())
-        info["entry_day"] = "2026-11-01"
+        info["entry_day"] = bars[-4][0]
         bars[-2][2] = 10
         row["price"] = bars[-1][2] = 9.2
         self.assertFalse(review())
@@ -859,6 +867,39 @@ class StockScreenTest(unittest.TestCase):
         self.assertTrue(stock_screen.refresh_due({"updated": "2026-12-28 12:01"}, mon(15, 35)))
         self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 15:31"}, mon(16, 0)))
         self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-25 15:31"}, sun(16, 0)))
+
+    def test_min_price_filter(self):
+        for price, excluded in [(4.99, True), (1.20, True), (5.00, False), (5.01, False)]:
+            row = dict(code="600001", name="测试股", date="2026-12-29", price=price, patterns=["金叉起步"])
+            apply_selection(row, "2026-12-29")
+            self.assertEqual(row["price_excluded"], excluded)
+            self.assertEqual(row["pick"], not excluded)
+
+    def test_min_turnover_filter(self):
+        for turnover, excluded in [(0.0, True), (0.49, True), (0.50, False), (1.25, False)]:
+            row = dict(code="600001", name="测试股", date="2026-12-29", price=10.0, turnover=turnover, patterns=["金叉起步"])
+            apply_selection(row, "2026-12-29")
+            self.assertEqual(row["low_turnover_excluded"], excluded)
+            self.assertEqual(row["pick"], not excluded)
+
+    def test_sector_screen_noise_and_evaluate(self):
+        import sector_screen
+        self.assertTrue(sector_screen.is_noise_sector("昨日连板"))
+        self.assertTrue(sector_screen.is_noise_sector("ST股"))
+        self.assertFalse(sector_screen.is_noise_sector("半导体"))
+        days = pd.bdate_range(end="2026-12-29", periods=60).strftime("%Y-%m-%d")
+        bars = [[d, 1000.0, 1000.0, 1005.0, 995.0] for d in days]
+        vol = {d: 10000.0 for d in days}
+        row = sector_screen.evaluate_sector(
+            dict(code="pt01801750", name="计算机", board_type="行业", turnover=3.5, leader="示例"),
+            dict(adjusted=bars, volume=vol, turnover={days[-1]: 3.5}),
+            "2026-12-29",
+        )
+        self.assertEqual(row["code"], "pt01801750")
+        self.assertEqual(row["board_type"], "行业")
+        self.assertEqual(len(row["kline60"]), 60)
+        self.assertEqual(sector_screen._calc_percentile([10, 20, 30, 40, 50], 20), 40.0)
+        self.assertEqual(sector_screen._calc_percentile([-5, 10, 20, 30, 40, 50], 10), 20.0)
 
 
 if __name__ == "__main__":

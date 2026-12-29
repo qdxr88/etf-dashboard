@@ -1,1 +1,197 @@
-{"002463": {"code": "002463", "name": "沪电股份", "entry_day": "2026-12-28", "entry_price": 67.55, "entry_patterns": ["阳包阴", "超跌远离套牢", "底部特殊数字"], "watch_limit": 10}, "605117": {"code": "605117", "name": "德业股份", "entry_day": "2026-12-28", "entry_price": 61.78, "entry_patterns": ["阳包阴", "超跌远离套牢"], "watch_limit": 10}, "600183": {"code": "600183", "name": "生益科技", "entry_day": "2026-12-28", "entry_price": 55.5, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "002916": {"code": "002916", "name": "深南电路", "entry_day": "2026-12-28", "entry_price": 175.52, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "002938": {"code": "002938", "name": "鹏鼎控股", "entry_day": "2026-12-28", "entry_price": 40.0, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "000657": {"code": "000657", "name": "中钨高新", "entry_day": "2026-12-28", "entry_price": 32.52, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "000988": {"code": "000988", "name": "华工科技", "entry_day": "2026-12-28", "entry_price": 58.5, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "688382": {"code": "688382", "name": "益方生物-U", "entry_day": "2026-12-28", "entry_price": 10.42, "entry_patterns": ["低位试盘消化"], "watch_limit": 10}, "601231": {"code": "601231", "name": "环旭电子", "entry_day": "2026-12-28", "entry_price": 15.8, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "605376": {"code": "605376", "name": "博迁新材", "entry_day": "2026-12-28", "entry_price": 57.55, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "603228": {"code": "603228", "name": "景旺电子", "entry_day": "2026-12-28", "entry_price": 48.29, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "688213": {"code": "688213", "name": "思特威-W", "entry_day": "2026-12-28", "entry_price": 71.65, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "603308": {"code": "603308", "name": "应流股份", "entry_day": "2026-12-28", "entry_price": 27.65, "entry_patterns": ["阳包阴"], "watch_limit": 5}, "603929": {"code": "603929", "name": "亚翔集成", "entry_day": "2026-12-28", "entry_price": 74.08, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "688183": {"code": "688183", "name": "生益电子", "entry_day": "2026-12-28", "entry_price": 66.88, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "688195": {"code": "688195", "name": "腾景科技", "entry_day": "2026-12-28", "entry_price": 89.03, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "688147": {"code": "688147", "name": "微导纳米", "entry_day": "2026-12-28", "entry_price": 49.3, "entry_patterns": ["超跌远离套牢"], "watch_limit": 10}, "002201": {"code": "002201", "name": "九鼎新材", "entry_day": "2026-12-28", "entry_price": 6.87, "entry_patterns": ["低位试盘消化", "地量见地价后放量"], "watch_limit": 10}, "002736": {"code": "002736", "name": "国信证券", "entry_day": "2026-12-25", "entry_price": 9.27, "entry_patterns": ["倍量突破平台", "箱体突破", "VCP波动收敛", "上升三角形"], "watch_limit": 5}, "688281": {"code": "688281", "name": "华秦科技", "entry_day": "2026-12-25", "entry_price": 40.27, "entry_patterns": ["N字前两笔", "N字止跌确认"], "watch_limit": 10}}
+{
+  "002463": {
+    "code": "002463",
+    "name": "沪电股份",
+    "entry_day": "2026-12-28",
+    "entry_price": 67.55,
+    "entry_patterns": [
+      "阳包阴",
+      "超跌远离套牢",
+      "底部特殊数字"
+    ],
+    "watch_limit": 3
+  },
+  "605117": {
+    "code": "605117",
+    "name": "德业股份",
+    "entry_day": "2026-12-28",
+    "entry_price": 61.78,
+    "entry_patterns": [
+      "阳包阴",
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "600183": {
+    "code": "600183",
+    "name": "生益科技",
+    "entry_day": "2026-12-28",
+    "entry_price": 55.5,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "002916": {
+    "code": "002916",
+    "name": "深南电路",
+    "entry_day": "2026-12-28",
+    "entry_price": 175.52,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "002938": {
+    "code": "002938",
+    "name": "鹏鼎控股",
+    "entry_day": "2026-12-28",
+    "entry_price": 40.0,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "000657": {
+    "code": "000657",
+    "name": "中钨高新",
+    "entry_day": "2026-12-28",
+    "entry_price": 32.52,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "000988": {
+    "code": "000988",
+    "name": "华工科技",
+    "entry_day": "2026-12-28",
+    "entry_price": 58.5,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "688382": {
+    "code": "688382",
+    "name": "益方生物-U",
+    "entry_day": "2026-12-28",
+    "entry_price": 10.42,
+    "entry_patterns": [
+      "低位试盘消化"
+    ],
+    "watch_limit": 3
+  },
+  "601231": {
+    "code": "601231",
+    "name": "环旭电子",
+    "entry_day": "2026-12-28",
+    "entry_price": 15.8,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "605376": {
+    "code": "605376",
+    "name": "博迁新材",
+    "entry_day": "2026-12-28",
+    "entry_price": 57.55,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "603228": {
+    "code": "603228",
+    "name": "景旺电子",
+    "entry_day": "2026-12-28",
+    "entry_price": 48.29,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "688213": {
+    "code": "688213",
+    "name": "思特威-W",
+    "entry_day": "2026-12-28",
+    "entry_price": 71.65,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "603308": {
+    "code": "603308",
+    "name": "应流股份",
+    "entry_day": "2026-12-28",
+    "entry_price": 27.65,
+    "entry_patterns": [
+      "阳包阴"
+    ],
+    "watch_limit": 3
+  },
+  "603929": {
+    "code": "603929",
+    "name": "亚翔集成",
+    "entry_day": "2026-12-28",
+    "entry_price": 74.08,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "688183": {
+    "code": "688183",
+    "name": "生益电子",
+    "entry_day": "2026-12-28",
+    "entry_price": 66.88,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "688195": {
+    "code": "688195",
+    "name": "腾景科技",
+    "entry_day": "2026-12-28",
+    "entry_price": 89.03,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "688147": {
+    "code": "688147",
+    "name": "微导纳米",
+    "entry_day": "2026-12-28",
+    "entry_price": 49.3,
+    "entry_patterns": [
+      "超跌远离套牢"
+    ],
+    "watch_limit": 3
+  },
+  "002201": {
+    "code": "002201",
+    "name": "九鼎新材",
+    "entry_day": "2026-12-28",
+    "entry_price": 6.87,
+    "entry_patterns": [
+      "低位试盘消化",
+      "地量见地价后放量"
+    ],
+    "watch_limit": 3
+  },
+  "688281": {
+    "code": "688281",
+    "name": "华秦科技",
+    "entry_day": "2026-12-25",
+    "entry_price": 40.27,
+    "entry_patterns": [
+      "N字前两笔",
+      "N字止跌确认"
+    ],
+    "watch_limit": 3
+  }
+}

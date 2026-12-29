@@ -122,8 +122,8 @@ N_WATCH_PATTERNS = {
     SPECIAL_LOW, MID_YANG_FLAT_ATTACK, PIVOT_LOW_BUY, TRENDLINE_SUPPORT, "N字起步", "N字涨停",
     "涨停回马枪", SHRINK_HOLD, "缩量回踩", "老鸭头",
 }
-DEFAULT_WATCH_DAYS = 5
-N_WATCH_DAYS = 10
+DEFAULT_WATCH_DAYS = 3
+N_WATCH_DAYS = 3
 WATCH_STOP_LOSS = -8.0
 WATCH_TAKE_PROFIT = 20.0
 
@@ -697,9 +697,8 @@ def healthy_volume_price(o, c, h, l, v, m5, m10, m20):
 
 
 def watch_pool_limit(patterns) -> int:
-    """N-shape / pullback-setup picks stay in watch pool up to 10 trading days; others 5 trading days."""
-    pats = set(patterns or [])
-    return N_WATCH_DAYS if (pats & N_WATCH_PATTERNS) else DEFAULT_WATCH_DAYS
+    """Selected stocks stay in watch pool for up to 3 trading days before exit on lost conditions."""
+    return DEFAULT_WATCH_DAYS
 
 
 def should_retain_watch(row: dict, entry_info: dict, bars: list) -> tuple:
@@ -710,7 +709,7 @@ def should_retain_watch(row: dict, entry_info: dict, bars: list) -> tuple:
     entry_day = str(entry_info.get("entry_day") or "")
     entry_price = entry_info.get("entry_price")
     entry_patterns = list(entry_info.get("entry_patterns") or [])
-    watch_limit = int(entry_info.get("watch_limit") or watch_pool_limit(entry_patterns))
+    watch_limit = watch_pool_limit(entry_patterns)
 
     price = row.get("price")
     watch_gain = None

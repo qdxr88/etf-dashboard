@@ -35,6 +35,8 @@ THREE_DAY_GAIN_LIMIT = 20
 MIN_MARKET_CAP = 30
 MIN_FLOAT_CAP = 30
 MAX_MARKET_CAP = 5000
+MIN_PRICE = 5.0
+MIN_TURNOVER = 0.5
 lock = Lock()
 error = ""
 last_attempt = 0
@@ -438,6 +440,10 @@ def apply_selection(row, day):
     row["cap_excluded"] = bool(row["patterns"] and row.get("cap") is not None
                                and (row["cap"] < MIN_MARKET_CAP - 1e-10
                                     or row["cap"] >= MAX_MARKET_CAP - 1e-10))
+    row["price_excluded"] = bool(row["patterns"] and row.get("price") is not None
+                                 and row["price"] < MIN_PRICE - 1e-10)
+    row["low_turnover_excluded"] = bool(row["patterns"] and row.get("turnover") is not None
+                                        and row["turnover"] < MIN_TURNOVER - 1e-10)
     row["st_excluded"] = bool(row["patterns"] and "ST" in str(row.get("name", "")).upper())
     row["risk_excluded"] = bool(row["patterns"] and (row.get("risks") or row["st_excluded"]))
     row["excluded"] = (row["volume_excluded"] or row["turnover_excluded"]
@@ -446,7 +452,8 @@ def apply_selection(row, day):
                        or row["special_high_excluded"] or row["double_top_excluded"]
                        or row["extended_excluded"] or row["percentile_excluded"]
                        or row["chip_excluded"] or row["float_cap_excluded"]
-                       or row["cap_excluded"] or row["risk_excluded"])
+                       or row["cap_excluded"] or row["price_excluded"]
+                       or row["low_turnover_excluded"] or row["risk_excluded"])
     row["pick"] = bool(row["patterns"]) and not row["excluded"]
     row["bottom_alert"] = row["pick"] and BOTTOM_START in row["patterns"]
 
@@ -561,8 +568,8 @@ def selected_rows(daily, two, three=(), retained=(), pool=None, day=None, bars_b
             apply_selection(probe, day)
         row["excluded"] = probe.get("excluded", False)
         row["risk_excluded"] = probe.get("risk_excluded", False)
-        _, w_days, w_lim, w_gain = should_retain_watch(row, info, bars_by_code.get(code))
-        if row["excluded"] or pool_broken(info, bars_by_code.get(code, []), row.get("price")):
+        keep, w_days, w_lim, w_gain = should_retain_watch(row, info, bars_by_code.get(code))
+        if not keep or row["excluded"] or pool_broken(info, bars_by_code.get(code, []), row.get("price")):
             continue
         row.update(
             periods=[],
@@ -639,7 +646,7 @@ def market_caps(day, codes):
             if len(fields) <= 45 or fields[30][:8] != day.replace("-", "") or fields[2] not in codes:
                 continue
             item = {}
-            for key, idx in (("float_cap", 44), ("cap", 45)):
+            for key, idx in (("float_cap", 44), ("cap", 45), ("turnover", 38)):
                 try:
                     value = float(fields[idx])
                 except ValueError:
@@ -648,6 +655,63 @@ def market_caps(day, codes):
                     item[key] = value
             if item:
                 result[fields[2]] = item
+    return result
+
+
+def fetch_turnovers(codes):
+    """Batch-fetch latest daily turnover rate (%) for A-share and HK stocks via Tencent quote."""
+    sym_to_code = {}
+    syms = []
+    for code in dict.fromkeys(c for c in codes if c):
+        sym = _qt_symbol(code)
+        if sym:
+            sym_to_code[sym] = code
+            syms.append(sym)
+    if not syms:
+        return {}
+
+    def _chunk(batch):
+        out = {}
+        try:
+            r = requests.get("https://qt.gtimg.cn/q=" + ",".join(batch), timeout=6)
+            r.raise_for_status()
+            for line in r.text.splitlines():
+                m = re.match(r'^v_([a-z0-9]+)="(.*)";?$', line.strip())
+                if not m:
+                    continue
+                sym, payload = m.group(1), m.group(2)
+                code = sym_to_code.get(sym)
+                if not code:
+                    continue
+                parts = payload.split("~")
+                if len(parts) <= 45:
+                    continue
+                try:
+                    t = float(parts[38]) if parts[38] else 0.0
+                except ValueError:
+                    t = 0.0
+                if code.endswith(".HK") and t <= 0:
+                    # HK Tencent quote omits field 38; compute turnover = amount / (float_cap * 1e8) * 100
+                    try:
+                        amt = float(parts[37] or 0)
+                        fcap = float(parts[44] or 0)
+                        if amt > 0 and fcap > 0:
+                            t = amt / (fcap * 1e8) * 100.0
+                    except ValueError:
+                        t = 0.0
+                if math.isfinite(t) and t >= 0:
+                    out[code] = round(t, 3)
+        except Exception:
+            pass
+        return out
+
+    chunks = [syms[i:i + 60] for i in range(0, len(syms), 60)]
+    if len(chunks) == 1:
+        return _chunk(chunks[0])
+    result = {}
+    with ThreadPoolExecutor(min(6, len(chunks))) as pool:
+        for part in pool.map(_chunk, chunks):
+            result.update(part)
     return result
 
 
@@ -920,16 +984,139 @@ def refresh_due(report, now):
     return max(report.get("updated") or "", report.get("restored_at") or "") < slot
 
 
-def make_kline60(bars, volume=None):
+def make_kline60(bars, volume=None, count=180):
     volume = volume or {}
     out = []
-    for b in bars[-60:]:
+    for b in bars[-count:]:
         vol = b[5] if len(b) > 5 else volume.get(b[0], 0)
         out.append([
             str(b[0]), round(float(b[1]), 2), round(float(b[2]), 2),
             round(float(b[3]), 2), round(float(b[4]), 2), round(float(vol or 0), 1),
         ])
     return out
+
+
+_LIVE_BAR_CACHE = {}  # code -> (ts, [day, o, c, h, l, vol])
+_LIVE_BAR_TTL = 60.0
+
+
+def _qt_symbol(code):
+    c = str(code or "").strip()
+    if c.endswith(".HK"):
+        return "hk" + c[:-3].zfill(5)
+    if c.startswith("6"):
+        return "sh" + c
+    if c.startswith(("0", "3")):
+        return "sz" + c
+    if c.startswith(("4", "8", "92")):
+        return "bj" + c
+    return ""
+
+
+def _fetch_live_bars(codes):
+    """Batch-fetch latest daily/intraday OHLCV bar from Tencent qt.gtimg.cn (60s in-memory TTL)."""
+    now = time.time()
+    out = {}
+    missing = []
+    for code in dict.fromkeys(c for c in codes if c):
+        cached = _LIVE_BAR_CACHE.get(code)
+        if cached and now - cached[0] < _LIVE_BAR_TTL:
+            if cached[1]:
+                out[code] = cached[1]
+        else:
+            missing.append(code)
+    if not missing:
+        return out
+    sym_to_code = {}
+    syms = []
+    for code in missing:
+        sym = _qt_symbol(code)
+        if sym:
+            sym_to_code[sym] = code
+            syms.append(sym)
+
+    def _fetch_chunk(chunk):
+        res = {}
+        try:
+            r = requests.get("https://qt.gtimg.cn/q=" + ",".join(chunk), timeout=5)
+            r.raise_for_status()
+            for line in r.text.splitlines():
+                m = re.match(r'^v_([a-z0-9]+)="(.*)";?$', line.strip())
+                if not m:
+                    continue
+                sym, payload = m.group(1), m.group(2)
+                code = sym_to_code.get(sym)
+                if not code:
+                    continue
+                parts = payload.split("~")
+                if len(parts) < 37:
+                    continue
+                try:
+                    close = float(parts[3])
+                    opening = float(parts[5])
+                    high = float(parts[33])
+                    low = float(parts[34])
+                    vol = float(parts[36] or parts[6] or 0)
+                except (ValueError, TypeError):
+                    continue
+                if close <= 0 or opening <= 0 or high <= 0 or low <= 0:
+                    continue
+                ts_raw = parts[30].strip()
+                if len(ts_raw) >= 10 and "/" in ts_raw:
+                    day_str = ts_raw[:10].replace("/", "-")
+                elif len(ts_raw) >= 8 and ts_raw[:8].isdigit():
+                    day_str = f"{ts_raw[:4]}-{ts_raw[4:6]}-{ts_raw[6:8]}"
+                else:
+                    continue
+                # STAR board (688xxx) quotes volume in shares; cached daily bars use lots (手)
+                if code.startswith("688"):
+                    vol = vol / 100.0
+                res[code] = [
+                    day_str, round(opening, 2), round(close, 2),
+                    round(high, 2), round(low, 2), round(vol, 1),
+                ]
+        except Exception:
+            pass
+        return res
+
+    chunks = [syms[i:i + 60] for i in range(0, len(syms), 60)]
+    if len(chunks) == 1:
+        fetched = _fetch_chunk(chunks[0])
+    else:
+        fetched = {}
+        with ThreadPoolExecutor(min(6, len(chunks))) as pool:
+            for part in pool.map(_fetch_chunk, chunks):
+                fetched.update(part)
+    ts_done = time.time()
+    for code in missing:
+        bar = fetched.get(code)
+        _LIVE_BAR_CACHE[code] = (ts_done, bar)
+        if bar:
+            out[code] = bar
+    return out
+
+
+def patch_live_kline60(rows):
+    """Append or update today's live/latest daily bar onto every row's kline60."""
+    if not rows:
+        return
+    codes = [r.get("code") for r in rows if r.get("code") and r.get("kline60")]
+    if not codes:
+        return
+    live = _fetch_live_bars(codes)
+    if not live:
+        return
+    for r in rows:
+        code = r.get("code")
+        bar = live.get(code)
+        kl = r.get("kline60")
+        if not bar or not kl:
+            continue
+        last_day = str(kl[-1][0])
+        if bar[0] > last_day:
+            r["kline60"] = (kl + [bar])[-180:]
+        elif bar[0] == last_day:
+            r["kline60"] = kl[:-1] + [bar]
 
 
 def _attach_kline60(selected, day_str=""):
@@ -940,35 +1127,30 @@ def _attach_kline60(selected, day_str=""):
     duck_bars = ROOT / ".sx-cache" / "duckhead" / "bars"
     stock_dirs = [p for p in (CACHE / day_str / "tencent", CACHE / day_str / "sxdata") if p.exists()] if day_str else []
     for row in selected:
-        if row.get("kline60") and len(row["kline60"]) >= 60:
-            continue
         code = row.get("code")
         if not code:
             continue
-        # 1) Try Tushare funds history (list of [date, o, c, h, l, vol])
-        p = ts_hist / f"{code}.json"
-        if p.exists():
+        best = row.get("kline60") if (row.get("kline60") and len(row["kline60"]) >= 2) else None
+        best_day = str(best[-1][0]) if best else ""
+        candidates = [ts_hist / f"{code}.json"] + [folder / f"{code}.json" for folder in (*stock_dirs, duck_bars)]
+        for fp in candidates:
+            if not fp.exists():
+                continue
             try:
-                raw = json.loads(p.read_bytes())
+                raw = json.loads(fp.read_bytes())
+                kl = None
                 if isinstance(raw, list) and raw:
-                    row["kline60"] = make_kline60(raw)
-                    continue
-                if isinstance(raw, dict) and raw.get("adjusted"):
-                    row["kline60"] = make_kline60(raw["adjusted"], raw.get("volume"))
-                    continue
+                    kl = make_kline60(raw)
+                elif isinstance(raw, dict) and raw.get("adjusted"):
+                    kl = make_kline60(raw["adjusted"], raw.get("volume"))
+                if kl and str(kl[-1][0]) > best_day:
+                    best = kl
+                    best_day = str(kl[-1][0])
             except (OSError, ValueError, TypeError):
                 pass
-        # 2) Try stock_screen or duckhead daily cache
-        for folder in (*stock_dirs, duck_bars):
-            fp = folder / f"{code}.json"
-            if fp.exists():
-                try:
-                    data = json.loads(fp.read_bytes())
-                    if data.get("adjusted"):
-                        row["kline60"] = make_kline60(data["adjusted"], data.get("volume"))
-                        break
-                except (OSError, ValueError, TypeError):
-                    pass
+        if best:
+            row["kline60"] = best
+    patch_live_kline60(selected)
 
 
 def snapshot(force=False):

@@ -697,6 +697,10 @@ def backtest_view():
     return Path(__file__).with_name("backtest_view.html").read_text(encoding="utf8")
 
 
+def sector_view():
+    return Path(__file__).with_name("sector_view.html").read_text(encoding="utf8")
+
+
 DASHBOARD = """<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -761,10 +765,12 @@ details{padding:12px 16px;margin-top:16px} details p{margin-top:8px} summary{cur
 <a href="#etf" aria-current="page">ETF</a>
 <a href="#stocks">钱+体态选妃</a>
 <a href="#duckhead">纯体态选妃</a>
+<a href="#sectors">板块追踪</a>
 <a href="#backtest">选妃回测</a>
 </nav>
 __STOCK_VIEW__
 __DUCKHEAD_VIEW__
+__SECTOR_VIEW__
 __BACKTEST_VIEW__
 <div id="etf-view">
 <header><h1>__PRODUCT__</h1><div><p>__DATE__ · __COUNT__ 只取得技术数据</p>
@@ -798,10 +804,12 @@ __MODEL__
 <script>
 function showMarket() {
   const hash = location.hash;
-  const active = hash === '#stocks' ? '#stocks' : hash === '#duckhead' ? '#duckhead' : hash === '#backtest' ? '#backtest' : '#etf';
+  const active = hash === '#stocks' ? '#stocks' : hash === '#duckhead' ? '#duckhead' : hash === '#sectors' ? '#sectors' : hash === '#backtest' ? '#backtest' : '#etf';
   document.getElementById('stocks-view').hidden = active !== '#stocks';
   const duck = document.getElementById('duckhead-view');
   if (duck) duck.hidden = active !== '#duckhead';
+  const sec = document.getElementById('sectors-view');
+  if (sec) sec.hidden = active !== '#sectors';
   const bt = document.getElementById('backtest-view');
   if (bt) bt.hidden = active !== '#backtest';
   document.getElementById('etf-view').hidden = active !== '#etf';
@@ -1163,6 +1171,7 @@ def write_html_report(path, codes, rows, cutoff, model_lines, market, macd_alert
         document = document.replace("__STUDY__", "").replace("__CANDLES__", "")
     document = (document.replace("__STOCK_VIEW__", stock_view())
                 .replace("__DUCKHEAD_VIEW__", duckhead_view())
+                .replace("__SECTOR_VIEW__", sector_view())
                 .replace("__BACKTEST_VIEW__", backtest_view()))
     path.write_text(document, encoding="utf-8")
 

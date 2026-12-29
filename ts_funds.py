@@ -476,10 +476,12 @@ def build(screen,force=True,base_pool=None):
             history[code]=series
             screen.save(CACHE/'history'/(code+'.json'),dict(adjusted=series,volume=vols))
             r.update(screen.signals(series,vols,code))
-            if r['patterns'] and r.get('prior_week',0)>=10-1e-10:
+            if r['patterns']:
                 rates=[x.get(code,{}).get('turnover_rate') for x in turns]
-                r['turnover']=rates[0]
-                r['turnover_ratio']=rates[0]/mean(rates[1:]) if all(rates) else None
+                if rates and rates[0] is not None:
+                    r['turnover']=rates[0]
+                if r.get('prior_week',0)>=10-1e-10:
+                    r['turnover_ratio']=rates[0]/mean(rates[1:]) if all(rates) else None
         if not series or not r['float_cap'] or not r['cap'] or len(series)<61:
             if code in pool:pending.add(code)
             r['confirmed']=False
