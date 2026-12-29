@@ -167,17 +167,6 @@
     ],
     "watch_limit": 3
   },
-  "605055": {
-    "code": "605055",
-    "name": "迎丰股份",
-    "entry_day": "2026-12-29",
-    "entry_price": 7.03,
-    "entry_patterns": [
-      "启明星",
-      "一阳穿三线"
-    ],
-    "watch_limit": 3
-  },
   "002290": {
     "code": "002290",
     "name": "禾盛新材",
@@ -252,41 +241,11 @@
     ],
     "watch_limit": 3
   },
-  "603016": {
-    "code": "603016",
-    "name": "新宏泰",
-    "entry_day": "2026-12-29",
-    "entry_price": 21.5,
-    "entry_patterns": [
-      "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
-  "688639": {
-    "code": "688639",
-    "name": "华恒生物",
-    "entry_day": "2026-12-29",
-    "entry_price": 13.3,
-    "entry_patterns": [
-      "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
   "603867": {
     "code": "603867",
     "name": "新化股份",
     "entry_day": "2026-12-29",
     "entry_price": 21.36,
-    "entry_patterns": [
-      "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
-  "600769": {
-    "code": "600769",
-    "name": "祥龙电业",
-    "entry_day": "2026-12-29",
-    "entry_price": 9.03,
     "entry_patterns": [
       "超跌远离套牢"
     ],
@@ -317,16 +276,6 @@
     "name": "中国中免",
     "entry_day": "2026-12-29",
     "entry_price": 49.35,
-    "entry_patterns": [
-      "上升通道回踩"
-    ],
-    "watch_limit": 3
-  },
-  "605088": {
-    "code": "605088",
-    "name": "冠盛股份",
-    "entry_day": "2026-12-29",
-    "entry_price": 16.93,
     "entry_patterns": [
       "上升通道回踩"
     ],
@@ -472,16 +421,6 @@
     ],
     "watch_limit": 3
   },
-  "688785": {
-    "code": "688785",
-    "name": "恒运昌",
-    "entry_day": "2026-12-29",
-    "entry_price": 240.74,
-    "entry_patterns": [
-      "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
   "688123": {
     "code": "688123",
     "name": "聚辰股份",
@@ -567,16 +506,6 @@
     "name": "燕麦科技",
     "entry_day": "2026-12-29",
     "entry_price": 24.72,
-    "entry_patterns": [
-      "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
-  "603790": {
-    "code": "603790",
-    "name": "雅运股份",
-    "entry_day": "2026-12-29",
-    "entry_price": 16.57,
     "entry_patterns": [
       "超跌远离套牢"
     ],
@@ -759,16 +688,6 @@
     "name": "东微半导",
     "entry_day": "2026-12-28",
     "entry_price": 46.11,
-    "entry_patterns": [
-      "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
-  "300767": {
-    "code": "300767",
-    "name": "震安科技",
-    "entry_day": "2026-12-29",
-    "entry_price": 13.61,
     "entry_patterns": [
       "超跌远离套牢"
     ],
@@ -1387,21 +1306,6 @@
     ],
     "watch_limit": 3
   },
-  "00564.HK": {
-    "code": "00564.HK",
-    "name": "中创智领",
-    "entry_day": "2026-12-29",
-    "entry_price": 13.53,
-    "entry_patterns": [
-      "温和放量小阳线堆",
-      "N字起步",
-      "对称三角形",
-      "VCP波动收敛",
-      "金叉起步",
-      "老鸭头"
-    ],
-    "watch_limit": 3
-  },
   "688382": {
     "code": "688382",
     "name": "益方生物-U",
@@ -1463,18 +1367,6 @@
     ],
     "watch_limit": 3
   },
-  "002609": {
-    "code": "002609",
-    "name": "捷顺科技",
-    "entry_day": "2026-12-29",
-    "entry_price": 7.47,
-    "entry_patterns": [
-      "上升通道回踩",
-      "底部倍量横盘",
-      "老鸭头"
-    ],
-    "watch_limit": 3
-  },
   "03388.HK": {
     "code": "03388.HK",
     "name": "创想三维",
@@ -1511,30 +1403,6 @@
     ],
     "watch_limit": 3
   },
-  "301076": {
-    "code": "301076",
-    "name": "新瀚新材",
-    "entry_day": "2026-12-29",
-    "entry_price": 20.75,
-    "entry_patterns": [
-      "底部倍量横盘",
-      "N字前两笔",
-      "N字止跌确认"
-    ],
-    "watch_limit": 3
-  },
-  "301608": {
-    "code": "301608",
-    "name": "博实结",
-    "entry_day": "2026-12-29",
-    "entry_price": 55.92,
-    "entry_patterns": [
-      "周线突破60周均线",
-      "N字前两笔",
-      "N字止跌确认"
-    ],
-    "watch_limit": 3
-  },
   "02384.HK": {
     "code": "02384.HK",
     "name": "东山精密",
@@ -1555,17 +1423,6 @@
     "entry_patterns": [
       "超跌远离套牢",
       "低位缩量孕线"
-    ],
-    "watch_limit": 3
-  },
-  "03661.HK": {
-    "code": "03661.HK",
-    "name": "圣邦股份",
-    "entry_day": "2026-12-29",
-    "entry_price": 53.1,
-    "entry_patterns": [
-      "低位缩量孕线",
-      "超跌远离套牢"
     ],
     "watch_limit": 3
   },
@@ -1613,17 +1470,6 @@
     ],
     "watch_limit": 3
   },
-  "300380": {
-    "code": "300380",
-    "name": "安硕信息",
-    "entry_day": "2026-12-29",
-    "entry_price": 25.27,
-    "entry_patterns": [
-      "底部倍量横盘",
-      "一阳穿三线"
-    ],
-    "watch_limit": 3
-  },
   "600830": {
     "code": "600830",
     "name": "香溢融通",
@@ -1654,17 +1500,6 @@
     "entry_patterns": [
       "放量后缩量不破低",
       "N字前两笔"
-    ],
-    "watch_limit": 3
-  },
-  "07688.HK": {
-    "code": "07688.HK",
-    "name": "拓璞数控",
-    "entry_day": "2026-12-29",
-    "entry_price": 8.65,
-    "entry_patterns": [
-      "V形反转",
-      "N字起步"
     ],
     "watch_limit": 3
   },
@@ -1709,17 +1544,6 @@
     "entry_patterns": [
       "低位缩量孕线",
       "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
-  "300239": {
-    "code": "300239",
-    "name": "东宝生物",
-    "entry_day": "2026-12-29",
-    "entry_price": 5.14,
-    "entry_patterns": [
-      "底部倍量横盘",
-      "缩量回踩"
     ],
     "watch_limit": 3
   },
@@ -1827,16 +1651,6 @@
     ],
     "watch_limit": 3
   },
-  "000532": {
-    "code": "000532",
-    "name": "华金资本",
-    "entry_day": "2026-12-29",
-    "entry_price": 9.77,
-    "entry_patterns": [
-      "上升通道回踩"
-    ],
-    "watch_limit": 3
-  },
   "002617": {
     "code": "002617",
     "name": "露笑科技",
@@ -1908,31 +1722,11 @@
     ],
     "watch_limit": 3
   },
-  "09976.HK": {
-    "code": "09976.HK",
-    "name": "江波龙",
-    "entry_day": "2026-12-29",
-    "entry_price": 103.7,
-    "entry_patterns": [
-      "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
   "02632.HK": {
     "code": "02632.HK",
     "name": "泽景股份",
     "entry_day": "2026-12-29",
     "entry_price": 37.0,
-    "entry_patterns": [
-      "超跌远离套牢"
-    ],
-    "watch_limit": 3
-  },
-  "01021.HK": {
-    "code": "01021.HK",
-    "name": "华沿机器人",
-    "entry_day": "2026-12-29",
-    "entry_price": 5.565,
     "entry_patterns": [
       "超跌远离套牢"
     ],
@@ -2013,16 +1807,6 @@
     "name": "范式智能",
     "entry_day": "2026-12-29",
     "entry_price": 20.38,
-    "entry_patterns": [
-      "上升通道回踩"
-    ],
-    "watch_limit": 3
-  },
-  "603418": {
-    "code": "603418",
-    "name": "友升股份",
-    "entry_day": "2026-12-29",
-    "entry_price": 38.8,
     "entry_patterns": [
       "上升通道回踩"
     ],
@@ -2277,16 +2061,6 @@
     "entry_price": 49.95,
     "entry_patterns": [
       "上升通道回踩"
-    ],
-    "watch_limit": 3
-  },
-  "002107": {
-    "code": "002107",
-    "name": "沃华医药",
-    "entry_day": "2026-12-29",
-    "entry_price": 5.66,
-    "entry_patterns": [
-      "底部倍量横盘"
     ],
     "watch_limit": 3
   },

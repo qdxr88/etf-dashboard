@@ -198,6 +198,15 @@ class Dashboard(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def sector_leaders(self, code):
+        from sector_screen import fetch_sector_leaders
+        payload = json.dumps(fetch_sector_leaders(code, 5), ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def log_request(self, *args):
         if self.path != "/status":
             super().log_request(*args)
@@ -211,6 +220,9 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.backtest()
         if self.headers.get("Host") == HOST and self.path == "/sectors":
             return self.sectors()
+        leader_m = re.fullmatch(r"/sector-leaders/([A-Za-z0-9_]+)", self.path)
+        if self.headers.get("Host") == HOST and leader_m:
+            return self.sector_leaders(leader_m[1])
         if self.headers.get("Host") == HOST and self.path == "/status":
             self.send_response(200)
             self.send_header("Cache-Control", "no-store")

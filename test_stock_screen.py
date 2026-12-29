@@ -705,7 +705,7 @@ class StockScreenTest(unittest.TestCase):
 
     def test_market_cap_floor(self):
         for cap, float_cap, picked in [
-            (29.99, 29.99, False), (80.0, 29.99, False), (30.0, 30.0, True),
+            (29.99, 29.99, False), (80.0, 34.99, False), (35.0, 35.0, True),
             (45.0, 38.0, True), (120.5, 90.0, True), (4999.99, 2000.0, True),
             (5000.0, 2500.0, False), (6000.0, 5000.0, False), (None, None, True),
         ]:
@@ -714,7 +714,7 @@ class StockScreenTest(unittest.TestCase):
                            rank=1, flow=1, cap=cap, float_cap=float_cap)
                 apply_selection(row, row["date"])
                 self.assertEqual(row["pick"], picked)
-                self.assertEqual(row["float_cap_excluded"], float_cap is not None and float_cap < 30)
+                self.assertEqual(row["float_cap_excluded"], float_cap is not None and float_cap < 35)
 
     def test_volume_surge_shrinking_hold(self):
         # Modeled on 603906 (2026-12-22 surge + 12-23 & 12-24 shrinking volume holding base)

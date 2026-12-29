@@ -497,12 +497,8 @@
     drawCharts(filtered);
     filtered.sort((a, b) => {
       if (sort === 'patterns') {
-        const va = (a.patterns || []).includes('量价齐升(未透支)') ? 0 : 1;
-        const vb = (b.patterns || []).includes('量价齐升(未透支)') ? 0 : 1;
-        return (Number(!!a.watch_only) - Number(!!b.watch_only))
-          || (va - vb)
-          || (Number(!a.chip_clear) - Number(!b.chip_clear))
-          || direction * (rowPats(a).length - rowPats(b).length)
+        return direction * (rowPats(a).length - rowPats(b).length)
+          || (Number(!!a.watch_only) - Number(!!b.watch_only))
           || ((a.percentile ?? 100) - (b.percentile ?? 100));
       }
       const x = a[sort], y = b[sort];

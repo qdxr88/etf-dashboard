@@ -626,6 +626,56 @@ def _run_background(force_bars=False):
         lock.release()
 
 
+_LEADERS_CACHE = {}  # code -> (ts, payload)
+_LEADERS_TTL = 300.0
+
+
+def fetch_sector_leaders(code, count=5):
+    """Fetch top-N leading constituent stocks for a Tencent sector code (5-min in-memory cache)."""
+    code = str(code or "").strip()
+    if not code:
+        return dict(code="", total=0, leaders=[])
+    now = time.time()
+    cached = _LEADERS_CACHE.get(code)
+    if cached and now - cached[0] < _LEADERS_TTL:
+        return cached[1]
+    leaders = []
+    total = 0
+    for attempt in range(2):
+        try:
+            r = _http_get(
+                "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList",
+                params=dict(
+                    _appver="11.17.0",
+                    board_code=code,
+                    sort_type="priceRatio",
+                    direct="down",
+                    offset=0,
+                    count=count,
+                ),
+                timeout=6,
+            )
+            data = r.json().get("data") or {}
+            total = int(data.get("total") or 0)
+            for it in (data.get("rank_list") or [])[:count]:
+                raw_code = str(it.get("code") or "")
+                pure_code = raw_code[2:] if raw_code[:2] in ("sh", "sz", "bj") else raw_code
+                leaders.append(dict(
+                    code=pure_code,
+                    name=str(it.get("name") or pure_code),
+                    price=_safe_float(it.get("zxj")),
+                    chg=_safe_float(it.get("zdf")),
+                    turnover=_safe_float(it.get("hsl")),
+                ))
+            break
+        except (requests.RequestException, ValueError, TypeError):
+            if attempt == 0:
+                time.sleep(0.25)
+    payload = dict(code=code, total=total, leaders=leaders)
+    _LEADERS_CACHE[code] = (time.time(), payload)
+    return payload
+
+
 def snapshot(force=False):
     report = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
     for r in report.get("rows") or []:

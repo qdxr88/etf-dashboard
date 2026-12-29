@@ -29,12 +29,22 @@
 #sectors-view .s-tag{display:inline-block;padding:2px 7px;border-radius:99px;font-size:11px;border:1px solid var(--line)}
 #sectors-view .s-tag.ind{color:#73dfc9;border-color:#73dfc955;background:#73dfc914}
 #sectors-view .s-tag.con{color:#73aaff;border-color:#73aaff55;background:#73aaff14}
-#sectors-view td.kline-hover{cursor:help}
-#sectors-view td.kline-hover:hover{color:var(--accent)}
+#sectors-view td.kline-hover,#sectors-view td.leader-hover{cursor:help}
+#sectors-view td.kline-hover:hover,#sectors-view td.leader-hover:hover{color:var(--accent)}
 #sectors-view .up{color:#ef6c6c}
 #sectors-view .dn{color:#4cc38a}
 #sectors-view .s-empty{padding:36px 16px;text-align:center;color:var(--muted)}
 #sector-kline-tip{position:fixed;z-index:43;pointer-events:none;width:680px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12px}
+#sector-leader-tip{position:fixed;z-index:44;pointer-events:none;width:360px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12px}
+#sector-leader-tip .lt-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+#sector-leader-tip .lt-head b{color:var(--accent);font-size:13px}
+#sector-leader-tip .lt-head span{color:var(--muted);font-size:11px}
+#sector-leader-tip table{width:100%;border-collapse:collapse;font-size:12px;min-width:0}
+#sector-leader-tip th,#sector-leader-tip td{padding:5px 6px;border-bottom:1px solid #233844;text-align:right;white-space:nowrap}
+#sector-leader-tip th:first-child,#sector-leader-tip td:first-child{text-align:left}
+#sector-leader-tip th{color:var(--muted);font-weight:600;font-size:11px}
+#sector-leader-tip tr:last-child td{border-bottom:none}
+#sector-leader-tip .lt-code{color:var(--muted);font-size:11px;margin-left:4px}
 #sector-kline-tip .kt-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
 #sector-kline-tip .kt-head b{color:var(--accent);font-size:14px}
 #sector-kline-tip .kt-head span{color:var(--muted)}
@@ -85,6 +95,7 @@
     <div id="sector-empty" class="s-empty" hidden>暂无符合条件的板块，可点击右上角「刷新全板块（近2年）」开始扫描。</div>
   </div>
   <div id="sector-kline-tip" role="tooltip" hidden></div>
+  <div id="sector-leader-tip" role="tooltip" hidden></div>
   <details class="s-rules">
     <summary>板块追踪筛选规则说明</summary>
     <p>拉取全市场行业板块与概念板块近 <b>2 年（约 520 个交易日）</b>日线数据（独立缓存于 <code>.sx-cache/sectors/</code>），自动过滤昨日连板/ST/指数成分等非真实主题板块后，直接复用与「钱+体态选妃 / 纯体态选妃」一致的技术形态与排雷策略：</p>
@@ -104,7 +115,9 @@
   const typeFilter = find('#sector-type-filter'), stateFilter = find('#sector-state-filter');
   const patFilter = find('#sector-pattern-filter'), search = find('#sector-search');
   const tbody = find('#sector-body'), empty = find('#sector-empty'), totalEl = find('#sector-total');
-  const klineTip = find('#sector-kline-tip');
+  const klineTip = find('#sector-kline-tip'), leaderTip = find('#sector-leader-tip');
+  const leaderCache = new Map();
+  let activeLeaderCode = '';
 
   const money = n => n.toFixed(2), pct = n => (n > 0 ? '+' : '') + n.toFixed(2) + '%';
   const pctPlain = n => n.toFixed(2) + '%';
@@ -192,7 +205,58 @@
     klineTip.hidden = false;
     posTip(x, y);
   }
-  const hideTip = () => { klineTip.hidden = true; };
+  const hideTip = () => { klineTip.hidden = true; leaderTip.hidden = true; activeLeaderCode = ''; };
+  function posLeaderTip(x, y) {
+    const w = leaderTip.offsetWidth || 360, h = leaderTip.offsetHeight || 200;
+    const left = Math.max(10, Math.min(window.innerWidth - w - 10, x - w - 16 < 10 ? x + 16 : x - w - 16));
+    const top = y + h + 18 > window.innerHeight ? Math.max(10, y - h - 14) : y + 14;
+    leaderTip.style.left = left + 'px';
+    leaderTip.style.top = top + 'px';
+  }
+  function renderLeaderTip(r, payload) {
+    const list = payload?.leaders || [];
+    const totalTxt = payload?.total ? `共 ${payload.total} 只成分股` : '前 5 领涨股';
+    if (!list.length) {
+      leaderTip.innerHTML = `<div class="lt-head"><b>${r.name} · 领涨个股</b><span>${totalTxt}</span></div><div style="color:var(--muted);padding:6px 0">暂无成分股排行数据</div>`;
+      return;
+    }
+    const rowsHtml = list.map(it => {
+      const chgCls = it.chg > 0 ? 'up' : it.chg < 0 ? 'dn' : '';
+      const chgTxt = it.chg != null ? (it.chg > 0 ? '+' : '') + it.chg.toFixed(2) + '%' : '—';
+      const pTxt = it.price != null ? it.price.toFixed(2) : '—';
+      const tTxt = it.turnover != null ? it.turnover.toFixed(2) + '%' : '—';
+      return `<tr><td>${it.name}<span class="lt-code">${it.code}</span></td><td>${pTxt}</td><td class="${chgCls}">${chgTxt}</td><td>${tTxt}</td></tr>`;
+    }).join('');
+    leaderTip.innerHTML = `<div class="lt-head"><b>${r.name} · 前 5 领涨个股</b><span>${totalTxt}</span></div>` +
+      `<table><thead><tr><th>股票</th><th>现价</th><th>涨跌幅</th><th>换手率</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+  }
+  function showLeaderTip(r, x, y) {
+    klineTip.hidden = true;
+    activeLeaderCode = r.code;
+    if (leaderCache.has(r.code)) {
+      renderLeaderTip(r, leaderCache.get(r.code));
+      leaderTip.hidden = false;
+      posLeaderTip(x, y);
+      return;
+    }
+    leaderTip.innerHTML = `<div class="lt-head"><b>${r.name} · 前 5 领涨个股</b><span>加载中…</span></div>`;
+    leaderTip.hidden = false;
+    posLeaderTip(x, y);
+    fetch('/sector-leaders/' + encodeURIComponent(r.code), { cache: 'no-store' })
+      .then(res => res.json())
+      .then(payload => {
+        leaderCache.set(r.code, payload);
+        if (activeLeaderCode === r.code && !leaderTip.hidden) {
+          renderLeaderTip(r, payload);
+          posLeaderTip(x, y);
+        }
+      })
+      .catch(() => {
+        if (activeLeaderCode === r.code && !leaderTip.hidden) {
+          leaderTip.innerHTML = `<div class="lt-head"><b>${r.name} · 领涨个股</b><span>加载失败</span></div>`;
+        }
+      });
+  }
   window.addEventListener('scroll', hideTip, true);
   window.addEventListener('resize', hideTip);
   window.addEventListener('hashchange', hideTip);
@@ -214,8 +278,9 @@
     });
     filtered.sort((a, b) => {
       if (sort === 'patterns') {
-        if (!!a.watch_only !== !!b.watch_only) return a.watch_only ? 1 : -1;
-        return direction * (rowPats(a).length - rowPats(b).length) || ((a.percentile ?? 100) - (b.percentile ?? 100));
+        return direction * (rowPats(a).length - rowPats(b).length)
+          || (Number(!!a.watch_only) - Number(!!b.watch_only))
+          || ((a.percentile ?? 100) - (b.percentile ?? 100));
       }
       const x = a[sort], y = b[sort];
       if (x == null || y == null) return (x == null) - (y == null);
@@ -274,6 +339,14 @@
         td.textContent = val == null || val === '' ? '—' : format ? format(val) : val;
         if (['ret1', 'ret3', 'week', 'gain', 'gain20'].includes(key) && typeof val === 'number') {
           td.className = val > 0 ? 'up' : val < 0 ? 'dn' : '';
+        }
+        if (key === 'leader') {
+          td.classList.add('leader-hover');
+          td.tabIndex = 0;
+          td.onpointerenter = e => showLeaderTip(r, e.clientX, e.clientY);
+          td.onpointermove = e => { if (!leaderTip.hidden) posLeaderTip(e.clientX, e.clientY); };
+          td.onpointerleave = td.onblur = () => { leaderTip.hidden = true; activeLeaderCode = ''; };
+          td.onfocus = () => { const box = td.getBoundingClientRect(); showLeaderTip(r, box.left, box.top); };
         }
         if (key === 'name') {
           const sub = document.createElement('small');
