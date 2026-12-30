@@ -71,6 +71,7 @@
       <option value="MACD低位金叉">MACD低位金叉</option>
       <option value="低估值资金共振">低估值资金共振</option>
       <option value="多头趋势加速">多头趋势加速</option>
+      <option value="底部吸筹缓放量">底部吸筹缓放量</option>
       <option value="低分位逆向布局">低分位逆向布局</option>
     </select>
     <select id="fac-flow-filter" aria-label="按资金流筛选">
@@ -107,7 +108,7 @@
 <details style="margin-top:14px">
   <summary>Tushare 因子组合说明与更新机制</summary>
   <p><b>完全独立于自定义 K 线体态策略</b>　本页直接读取 Tushare <code>stk_factor_pro</code> 预计算专业因子、<code>moneyflow</code>（1 日/3 日主力资金净流入）与 <code>daily_basic</code>（近 2 年 PE_TTM / PS_TTM / PB 历史分位），工作日 <b>15:30</b> 自动刷新一次（并自动归档至「选妃回测」页追踪 T+1~T+5 表现）。</p>
-  <p><b>6 大因子组合（可全看或单独筛选）</b>：① <b>布林收口变盘</b>（BOLL 带宽 ≤ 12% + 站上中轨 + MACD 红柱 + 温和放量）；② <b>超卖九转拐头</b>（连跌 ≥ 5 天 / RSI6 &lt; 28 / KDJ-J &lt; 10 + 乖离率/CCI 极值 + 止跌企稳）；③ <b>MACD低位金叉</b>（DIF &gt; DEA 贴近零轴 + 站上 MA20 + KDJ 未超买）；④ <b>低估值资金共振</b>（0 &lt; PE ≤ 35、0 &lt; PB ≤ 3.5 + 1日与3日双净流入 + RSI12 健康区间）；⑤ <b>多头趋势加速</b>（MA5 &gt; MA20 &gt; MA60 + MACD 红柱 + 资金净流入）；⑥ <b>低分位逆向布局</b>（PE/PS/PB 任一处于近 2 年 ≤ 25% 低分位 + 3日净流入 ≥ 0.3 亿）。</p>
+  <p><b>7 大因子组合（可全看或单独筛选）</b>：① <b>布林收口变盘</b>（BOLL 带宽 ≤ 11% + 站上中轨 + MACD 红柱 + 温和放量）；② <b>超卖九转拐头</b>（连跌 ≥ 5 天 / RSI6 &lt; 22 / KDJ-J &lt; 5 + 乖离率/CCI 极值 + 止跌企稳）；③ <b>MACD低位金叉</b>（DIF &gt; DEA 贴近零轴 + 站上 MA20 + KDJ 未超买）；④ <b>低估值资金共振</b>（0 &lt; PE ≤ 35、0 &lt; PB ≤ 3.5 + 1日与3日双净流入 + RSI12 健康区间）；⑤ <b>多头趋势加速</b>（MA5 &gt; MA20 &gt; MA60 + MACD 红柱 + 资金净流入）；⑥ <b>底部吸筹缓放量</b>（股价紧贴 MA20/MA60 且布林收窄 ≤ 16%、近 10 日涨幅温和未追高、近 4 日均量较前 5 日温和放大 1.2–2.35 倍且无单日暴量脉冲、涨日量大于跌日量 + 近 5 日主力/大单持续净流入）；⑦ <b>低分位逆向布局</b>（PE/PS/PB 任一处于近 2 年 ≤ 25% 低分位 + 3日净流入 ≥ 0.3 亿）。</p>
   <p><b>基础安全底线</b>　自动排除 ST/退市、股价 &lt; 5 元、换手 &lt; 0.5%、总市值 &lt; 30 亿或 ≥ 5000 亿、流通市值 &lt; 35 亿及重大利空（减持 ±30 天 ≥ 0.5%、解禁 ±30 天、立案/处罚/高质押）标的。</p>
 </details>
 

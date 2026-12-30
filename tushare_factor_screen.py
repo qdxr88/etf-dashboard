@@ -29,7 +29,7 @@ FACTOR_FIELDS = (
     "kdj_k_qfq,kdj_d_qfq,"
     "rsi_qfq_6,rsi_qfq_12,"
     "boll_upper_qfq,boll_mid_qfq,boll_lower_qfq,"
-    "bias1_qfq,bias2_qfq,cci_qfq,downdays,updays"
+    "bias1_qfq,bias2_qfq,cci_qfq,downdays,updays,mfi_qfq"
 )
 
 lock = Lock()
@@ -134,18 +134,80 @@ def _fetch_latest_factors(today: date):
     raise RuntimeError("无法获取 Tushare stk_factor_pro 数据")
 
 
-def _fetch_moneyflow_3d(latest_td: str):
-    """Fetch 3 most recent trading days of Tushare moneyflow for 1-day and 3-day net inflow (亿元)."""
+def _fetch_moneyflow_5d(latest_td: str):
+    """Fetch 5 most recent trading days of Tushare moneyflow for 1d/3d/5d net inflow & large-order accumulation (亿元)."""
     end_d = datetime.strptime(latest_td, "%Y%m%d").date()
     day_maps = []
-    for delta in range(0, 12):
+    lg_maps = []
+    for delta in range(0, 16):
         td = (end_d - timedelta(days=delta)).strftime("%Y%m%d")
         rows = []
         for off in (0, 3000):
             batch = _ts_records(
                 "moneyflow",
                 dict(trade_date=td, limit=3000, offset=off),
-                fields="ts_code,net_mf_amount",
+                fields="ts_code,net_mf_amount,buy_lg_amount,sell_lg_amount,buy_elg_amount,sell_elg_amount",
+            )
+            rows.extend(batch)
+            if len(batch) < 3000:
+                break
+        if len(rows) >= 2000:
+            mp = {}
+            lmp = {}
+            for r in rows:
+                ts = str(r.get("ts_code") or "")
+                if len(ts) < 6:
+                    continue
+                code = ts[:6]
+                val = _f(r.get("net_mf_amount"))
+                if val is not None:
+                    # Tushare amounts are in 万元 -> convert to 亿元 (/ 1e4)
+                    mp[code] = val / 1e4
+                blg = _f(r.get("buy_lg_amount")) or 0.0
+                slg = _f(r.get("sell_lg_amount")) or 0.0
+                belg = _f(r.get("buy_elg_amount")) or 0.0
+                selg = _f(r.get("sell_elg_amount")) or 0.0
+                if any(r.get(k) is not None for k in ("buy_lg_amount", "buy_elg_amount")):
+                    lmp[code] = (blg + belg - slg - selg) / 1e4
+            day_maps.append(mp)
+            lg_maps.append(lmp)
+            if len(day_maps) >= 5:
+                break
+    flow1 = day_maps[0] if day_maps else {}
+    flow3 = {}
+    flow5_stats = {}
+    all_codes = set().union(*day_maps) if day_maps else set()
+    for c in all_codes:
+        vals3 = [m[c] for m in day_maps[:3] if c in m]
+        if vals3:
+            flow3[c] = sum(vals3)
+        vals5 = [m[c] for m in day_maps if c in m]
+        lg5 = [m[c] for m in lg_maps if c in m]
+        if vals5:
+            flow5_stats[c] = dict(
+                flow5=sum(vals5),
+                pos_days=sum(1 for v in vals5 if v > 0),
+                lg_flow5=sum(lg5) if lg5 else None,
+            )
+    return flow1, flow3, flow5_stats
+
+
+def _fetch_vol_trend_10d(latest_td: str):
+    """Fetch recent 10 trading days of full-market daily OHLCV to detect slow steady volume expansion (cached daily)."""
+    cpath = CACHE / f"vol_trend_{latest_td}.json"
+    cached = _load(cpath, None)
+    if isinstance(cached, dict) and len(cached) >= 2000:
+        return cached
+    end_d = datetime.strptime(latest_td, "%Y%m%d").date()
+    days_series = []  # newest first -> will reverse
+    for delta in range(0, 22):
+        td = (end_d - timedelta(days=delta)).strftime("%Y%m%d")
+        rows = []
+        for off in (0, 3000):
+            batch = _ts_records(
+                "daily",
+                dict(trade_date=td, limit=3000, offset=off),
+                fields="ts_code,close,vol,pct_chg",
             )
             rows.extend(batch)
             if len(batch) < 3000:
@@ -154,21 +216,49 @@ def _fetch_moneyflow_3d(latest_td: str):
             mp = {}
             for r in rows:
                 ts = str(r.get("ts_code") or "")
-                val = _f(r.get("net_mf_amount"))
-                if len(ts) >= 6 and val is not None:
-                    # Tushare net_mf_amount is in 万元 -> convert to 亿元 (/ 1e4)
-                    mp[ts[:6]] = val / 1e4
-            day_maps.append(mp)
-            if len(day_maps) >= 3:
+                c = _f(r.get("close"))
+                v = _f(r.get("vol"))
+                chg = _f(r.get("pct_chg"))
+                if len(ts) >= 6 and c and c > 0 and v is not None and v > 0:
+                    mp[ts[:6]] = (c, v, chg or 0.0)
+            days_series.append(mp)
+            if len(days_series) >= 10:
                 break
-    flow1 = day_maps[0] if day_maps else {}
-    flow3 = {}
-    all_codes = set().union(*day_maps) if day_maps else set()
-    for c in all_codes:
-        vals = [m[c] for m in day_maps if c in m]
-        if vals:
-            flow3[c] = sum(vals)
-    return flow1, flow3
+    days_series.reverse()  # oldest -> newest
+    if len(days_series) < 8:
+        return {}
+    all_codes = set(days_series[-1].keys())
+    out = {}
+    for code in all_codes:
+        seq = [m[code] for m in days_series if code in m]
+        if len(seq) < 8:
+            continue
+        prior = seq[:-4][-5:]
+        recent = seq[-4:]
+        prior_v = sum(x[1] for x in prior) / len(prior)
+        recent_v = sum(x[1] for x in recent) / len(recent)
+        if prior_v <= 0:
+            continue
+        vol_step = recent_v / prior_v
+        max_vr_4d = max(x[1] for x in recent) / prior_v
+        ret10 = (seq[-1][0] / seq[0][0] - 1.0) * 100.0 if seq[0][0] > 0 else None
+        up_vs = [x[1] for x in seq if x[2] > 0]
+        dn_vs = [x[1] for x in seq if x[2] < 0]
+        if up_vs and dn_vs:
+            up_dn_ratio = (sum(up_vs) / len(up_vs)) / (sum(dn_vs) / len(dn_vs))
+        elif up_vs:
+            up_dn_ratio = 1.5
+        else:
+            up_dn_ratio = 0.0
+        out[code] = dict(
+            vol_step=round(vol_step, 2),
+            max_vr_4d=round(max_vr_4d, 2),
+            ret10=round(ret10, 2) if ret10 is not None else None,
+            up_dn_ratio=round(up_dn_ratio, 2),
+        )
+    if len(out) >= 2000:
+        _save(cpath, out)
+    return out
 
 
 def _val_percentile_one(code: str, ts_code: str, end_td: str, cur_pe, cur_ps, cur_pb):
@@ -202,7 +292,7 @@ def _val_percentile_one(code: str, ts_code: str, end_td: str, cur_pe, cur_ps, cu
     return _pct(hist.get("pe"), cur_pe), _pct(hist.get("ps"), cur_ps), _pct(hist.get("pb"), cur_pb)
 
 
-def _evaluate_factor_combos(item, flow1, flow3):
+def _evaluate_factor_combos(item, flow1, flow3, flow5_info=None, vol_trend=None):
     """Evaluate pure Tushare factor combinations on one stock's stk_factor_pro row."""
     close = _f(item.get("close")) or 0.0
     pct_chg = _f(item.get("pct_chg")) or 0.0
@@ -267,6 +357,38 @@ def _evaluate_factor_combos(item, flow1, flow3):
             and 1.0 <= vr <= 2.8 and 0.5 <= pct_chg <= 7.5):
         combos.append("多头趋势加速")
 
+    # 6. 底部吸筹缓放量: bottom consolidation + steady 4d/5d volume expansion (no blow-off spike) + 5d capital accumulation
+    mfi = _f(item.get("mfi_qfq"))
+    vt = vol_trend or {}
+    f5 = flow5_info or {}
+    vol_step = vt.get("vol_step")
+    max_vr_4d = vt.get("max_vr_4d")
+    ret10 = vt.get("ret10")
+    up_dn = vt.get("up_dn_ratio")
+    flow5 = f5.get("flow5")
+    lg_flow5 = f5.get("lg_flow5")
+    pos_days = f5.get("pos_days") or 0
+    at_bottom = (
+        bias20 is not None and -5.0 <= bias20 <= 8.0
+        and (ma60 <= 0 or close <= ma60 * 1.12)
+        and (boll_width is None or boll_width <= 16.0)
+        and (ret10 is None or -2.0 <= ret10 <= 12.0)
+        and -1.5 <= pct_chg <= 6.5
+    )
+    slow_vol = (
+        vol_step is not None and 1.20 <= vol_step <= 2.35
+        and (max_vr_4d is None or max_vr_4d <= 3.2)
+        and 0.95 <= vr <= 2.6
+        and (up_dn is None or up_dn >= 1.05)
+    )
+    accum_flow = (
+        ((flow5 is not None and flow5 > 0.05) or (lg_flow5 is not None and lg_flow5 > 0.05))
+        and (pos_days >= 3 or ((flow3 or 0) > 0.05 and (flow1 or 0) > 0))
+        and (mfi is None or 35.0 <= mfi <= 78.0)
+    )
+    if at_bottom and slow_vol and accum_flow:
+        combos.append("底部吸筹缓放量")
+
     metrics = dict(
         kdj_j=round(kdj_j, 1) if kdj_j is not None else None,
         rsi6=round(rsi6, 1) if rsi6 is not None else None,
@@ -274,6 +396,8 @@ def _evaluate_factor_combos(item, flow1, flow3):
         boll_width=boll_width,
         bias20=round(bias20, 1) if bias20 is not None else None,
         downdays=downdays,
+        vol_step=vol_step,
+        mfi=round(mfi, 1) if mfi is not None else None,
     )
     return combos, metrics
 
@@ -309,8 +433,11 @@ def build(force=False):
     day_iso, latest_td, factor_rows = _fetch_latest_factors(today)
     basic = _load_stock_basic()
 
-    _set_progress(f"正在拉取 {day_iso} 及近 3 日主力资金流（moneyflow）…", 30)
-    flow1_map, flow3_map = _fetch_moneyflow_3d(latest_td)
+    _set_progress(f"正在拉取 {day_iso} 及近 5 日主力资金流（moneyflow）…", 26)
+    flow1_map, flow3_map, flow5_map = _fetch_moneyflow_5d(latest_td)
+
+    _set_progress(f"正在拉取近 10 日量能堆量序列（daily）…", 38)
+    vol_trend_map = _fetch_vol_trend_10d(latest_td)
 
     _set_progress(f"正在按纯 Tushare 因子组合初筛 {len(factor_rows)} 只标的…", 48)
     candidates = []
@@ -334,7 +461,7 @@ def build(force=False):
             continue
         f1 = round(flow1_map[code], 2) if code in flow1_map else None
         f3 = round(flow3_map[code], 2) if code in flow3_map else None
-        combos, metrics = _evaluate_factor_combos(item, f1, f3)
+        combos, metrics = _evaluate_factor_combos(item, f1, f3, flow5_map.get(code), vol_trend_map.get(code))
         if not combos:
             continue
         candidates.append(dict(

@@ -904,6 +904,29 @@ class StockScreenTest(unittest.TestCase):
         self.assertEqual(sector_screen._calc_percentile([10, 20, 30, 40, 50], 20), 40.0)
         self.assertEqual(sector_screen._calc_percentile([-5, 10, 20, 30, 40, 50], 10), 20.0)
 
+    def test_tushare_bottom_accumulation_slow_volume(self):
+        import tushare_factor_screen as tfs
+        base_item = dict(
+            close=12.0, pct_chg=2.1, volume_ratio=1.45,
+            ma_qfq_5=11.8, ma_qfq_20=11.6, ma_qfq_60=11.5,
+            boll_upper_qfq=12.4, boll_mid_qfq=11.6, boll_lower_qfq=10.8,
+            bias2_qfq=3.4, mfi_qfq=58.0,
+        )
+        good_f5 = dict(flow5=0.45, pos_days=4, lg_flow5=0.32)
+        good_vt = dict(vol_step=1.55, max_vr_4d=2.1, ret10=5.2, up_dn_ratio=1.35)
+        combos, _ = tfs._evaluate_factor_combos(base_item, 0.12, 0.30, good_f5, good_vt)
+        self.assertIn("底部吸筹缓放量", combos)
+
+        # Reject 1-day blow-off spike (max_vr_4d > 3.2)
+        spike_vt = dict(good_vt, max_vr_4d=4.5)
+        combos2, _ = tfs._evaluate_factor_combos(base_item, 0.12, 0.30, good_f5, spike_vt)
+        self.assertNotIn("底部吸筹缓放量", combos2)
+
+        # Reject high-position chase (ret10 > 12%)
+        high_vt = dict(good_vt, ret10=18.5)
+        combos3, _ = tfs._evaluate_factor_combos(base_item, 0.12, 0.30, good_f5, high_vt)
+        self.assertNotIn("底部吸筹缓放量", combos3)
+
 
 if __name__ == "__main__":
     unittest.main()
