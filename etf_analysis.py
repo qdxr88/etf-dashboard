@@ -515,8 +515,7 @@ def intraday_analysis(code, cutoff, now, adjustments, daily, bars=None):
                 completed.append(grouped.last()[grouped.count() == period // 5])
             series = pd.concat(completed).sort_index() if completed else pd.Series(dtype=float)
             if len(series) < 35 and f"m{period}" in bar_attrs:
-                raw_fb = bar_attrs[f"m{period}"]
-                fb = pd.Series([v for _, v in raw_fb], index=pd.DatetimeIndex([t for t, _ in raw_fb])).sort_index()
+                fb = bar_attrs[f"m{period}"]
                 fb = fb[fb.index <= now.replace(tzinfo=None)]
                 if len(fb) > len(series):
                     series = fb
@@ -686,7 +685,7 @@ MACD_CROSS_HEADERS = ("30 分钟", "60 分钟", "日线")
 
 
 def stock_view():
-    return Path(__file__).with_name("stock_view.html").read_text(encoding="utf8")
+    return Path(__file__).with_name("factor_view.html").read_text(encoding="utf8")
 
 
 def duckhead_view():
@@ -763,8 +762,8 @@ details{padding:12px 16px;margin-top:16px} details p{margin-top:8px} summary{cur
 <main>
 <nav class="market-tabs" aria-label="切换市场">
 <a href="#etf" aria-current="page">ETF</a>
-<a href="#stocks">钱+体态选妃</a>
-<a href="#duckhead">纯体态选妃</a>
+<a href="#stocks">Tushare因子</a>
+<a href="#duckhead">我的因子</a>
 <a href="#sectors">板块追踪</a>
 <a href="#backtest">选妃回测</a>
 </nav>

@@ -52,6 +52,32 @@
 #sector-kline-tip .kt-foot{display:flex;justify-content:space-between;color:var(--muted);margin-top:4px;font-size:11px;gap:8px;flex-wrap:wrap}
 #sectors-view details.s-rules{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:12px;color:var(--muted)}
 #sectors-view details.s-rules summary{cursor:pointer;color:var(--text);font-weight:600}
+#sector-survey-pane a.surv-link{color:var(--accent);text-decoration:none;border-bottom:1px dashed #73dfc966}
+#sector-survey-pane a.surv-link:hover{text-decoration:underline;border-bottom-color:var(--accent)}
+#sector-survey-pane .surv-kbtn{padding:3px 9px;border-radius:6px;border:1px solid #36776e;background:#123232;color:var(--accent);font-size:12px;font-weight:600;cursor:help;white-space:nowrap}
+#sector-survey-pane .surv-kbtn:hover{background:#1b4947}
+#sector-survey-pane th:nth-child(2),#sector-survey-pane td:nth-child(2){text-align:center}
+#sector-survey-pane th:nth-child(4),#sector-survey-pane td:nth-child(4){text-align:right;white-space:nowrap;min-width:0}
+#surv-pie-card{display:flex;align-items:center;gap:24px;flex-wrap:wrap;padding:16px 20px;margin:0 0 14px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+#surv-pie-ring{position:relative;width:168px;height:168px;border-radius:50%;flex:none;display:grid;place-items:center;background:#1b2c35}
+#surv-pie-ring::after{content:"";position:absolute;inset:26%;border-radius:50%;background:var(--panel)}
+#surv-pie-center{position:relative;z-index:1;text-align:center;line-height:1.25}
+#surv-pie-center b{display:block;font-size:20px;color:var(--text);font-variant-numeric:tabular-nums}
+#surv-pie-center small{font-size:11px;color:var(--muted)}
+#surv-pie-side{flex:1 1 320px;min-width:0}
+#surv-pie-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+#surv-pie-head strong{font-size:14px}
+#surv-pie-head span{font-size:12px;color:var(--muted)}
+#surv-pie-legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:6px 14px;font-size:12.5px}
+.surv-leg-item{display:flex;align-items:center;gap:7px;padding:4px 7px;border-radius:7px;cursor:pointer;border:1px solid transparent}
+.surv-leg-item:hover{background:#1b2e38}
+.surv-leg-item.active{background:#1b3440;border-color:var(--accent)}
+.surv-leg-dot{width:10px;height:10px;border-radius:3px;flex:none}
+.surv-leg-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.surv-leg-val{color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px}
+.surv-preset{padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:#101c22;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer}
+.surv-preset:hover{color:var(--text);border-color:#46616e}
+.surv-preset.active{background:var(--accent);color:var(--bg);border-color:var(--accent)}
 </style>
 <div id="sectors-view" hidden>
   <div class="s-head">
@@ -70,6 +96,11 @@
     </div>
     <div class="s-prog-bar"><div id="sector-prog-fill" class="s-prog-fill"></div></div>
   </div>
+  <div class="s-controls" id="sector-subtabs" style="margin-bottom:10px">
+    <button type="button" id="sec-tab-board" class="s-tab-btn" aria-selected="true" style="padding:7px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--bg);font-weight:600;cursor:pointer">板块体态列表</button>
+    <button type="button" id="sec-tab-survey" class="s-tab-btn" aria-selected="false" style="padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-weight:600;cursor:pointer">机构调研排行（按标的）</button>
+  </div>
+  <div id="sector-board-pane">
   <div class="s-controls">
     <select id="sector-type-filter" aria-label="板块类别">
       <option value="">全部板块（行业+概念）</option>
@@ -93,6 +124,50 @@
       <tbody id="sector-body"></tbody>
     </table>
     <div id="sector-empty" class="s-empty" hidden>暂无符合条件的板块，可点击右上角「刷新全板块（近2年）」开始扫描。</div>
+  </div>
+  </div>
+  <div id="sector-survey-pane" hidden>
+    <div class="s-controls">
+      <span style="color:var(--muted);font-size:12px">月份范围：</span>
+      <input type="month" id="surv-start-month" aria-label="起始月份" style="min-width:130px">
+      <span style="color:var(--muted);font-size:12px">至</span>
+      <input type="month" id="surv-end-month" aria-label="结束月份" style="min-width:130px">
+      <button type="button" class="surv-preset active" data-months="1">本月</button>
+      <button type="button" class="surv-preset" data-months="2">近2月</button>
+      <button type="button" class="surv-preset" data-months="3">近3月</button>
+      <button type="button" class="surv-preset" data-months="6">近6月</button>
+      <select id="surv-pie-mode" aria-label="饼图统计口径">
+        <option value="orgs">饼图按调研机构家数</option>
+        <option value="stocks">饼图按获调研标的数</option>
+      </select>
+      <button type="button" id="surv-refresh" style="padding:7px 12px;border-radius:7px;border:1px solid #36776e;background:#123232;color:var(--accent);font-weight:600;cursor:pointer">↻ 刷新机构调研</button>
+    </div>
+    <div id="surv-pie-card">
+      <div id="surv-pie-ring"><div id="surv-pie-center"><b>0</b><small>行业占比</small></div></div>
+      <div id="surv-pie-side">
+        <div id="surv-pie-head"><strong>行业调研占比分布</strong><span id="surv-pie-sub">点击行业可联动筛选下方列表</span></div>
+        <div id="surv-pie-legend"></div>
+      </div>
+    </div>
+    <div class="s-controls">
+      <select id="surv-pool-filter" aria-label="按选妃池筛选">
+        <option value="">全部调研标的</option>
+        <option value="inpool">🔥 仅已入选选妃池</option>
+      </select>
+      <select id="surv-ind-filter" aria-label="按行业筛选">
+        <option value="">全部行业</option>
+      </select>
+      <input id="surv-search" type="search" placeholder="搜索代码、名称、行业或调研机构…">
+      <span id="surv-total" style="color:var(--muted);font-size:12px;margin-left:auto"></span>
+    </div>
+    <p id="surv-meta" style="color:var(--muted);font-size:12px;margin:0 0 8px"></p>
+    <div class="s-table-wrap">
+      <table>
+        <thead><tr id="surv-head"></tr></thead>
+        <tbody id="surv-body"></tbody>
+      </table>
+      <div id="surv-empty" class="s-empty" hidden>暂无机构调研数据</div>
+    </div>
   </div>
   <div id="sector-kline-tip" role="tooltip" hidden></div>
   <div id="sector-leader-tip" role="tooltip" hidden></div>
@@ -225,10 +300,11 @@
       const chgTxt = it.chg != null ? (it.chg > 0 ? '+' : '') + it.chg.toFixed(2) + '%' : '—';
       const pTxt = it.price != null ? it.price.toFixed(2) : '—';
       const tTxt = it.turnover != null ? it.turnover.toFixed(2) + '%' : '—';
-      return `<tr><td>${it.name}<span class="lt-code">${it.code}</span></td><td>${pTxt}</td><td class="${chgCls}">${chgTxt}</td><td>${tTxt}</td></tr>`;
+      const sTxt = it.org_count ? it.org_count + ' 家' : '—';
+      return `<tr><td>${it.name}<span class="lt-code">${it.code}</span></td><td>${pTxt}</td><td class="${chgCls}">${chgTxt}</td><td>${tTxt}</td><td>${sTxt}</td></tr>`;
     }).join('');
     leaderTip.innerHTML = `<div class="lt-head"><b>${r.name} · 前 5 领涨个股</b><span>${totalTxt}</span></div>` +
-      `<table><thead><tr><th>股票</th><th>现价</th><th>涨跌幅</th><th>换手率</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+      `<table><thead><tr><th>股票</th><th>现价</th><th>涨跌幅</th><th>换手率</th><th>30日调研</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
   }
   function showLeaderTip(r, x, y) {
     klineTip.hidden = true;
@@ -422,6 +498,257 @@
   refreshBtn.onclick = () => load(true);
   typeFilter.onchange = stateFilter.onchange = patFilter.onchange = render;
   search.oninput = render;
+
+  // --- Institutional Survey Ranking by Stock (近 30 日机构调研排行) ---
+  const tabBoard = find('#sec-tab-board'), tabSurvey = find('#sec-tab-survey');
+  const boardPane = find('#sector-board-pane'), surveyPane = find('#sector-survey-pane');
+  const survPool = find('#surv-pool-filter'), survInd = find('#surv-ind-filter');
+  const survSearch = find('#surv-search'), survRefresh = find('#surv-refresh');
+  const survStartMonth = find('#surv-start-month'), survEndMonth = find('#surv-end-month');
+  const survPieMode = find('#surv-pie-mode'), survPieRing = find('#surv-pie-ring');
+  const survPieCenter = find('#surv-pie-center'), survPieLegend = find('#surv-pie-legend');
+  const survPieSub = find('#surv-pie-sub');
+  const survPresets = [...panel.querySelectorAll('.surv-preset')];
+  const survTotal = find('#surv-total'), survMeta = find('#surv-meta');
+  const survHead = find('#surv-head'), survBody = find('#surv-body'), survEmpty = find('#surv-empty');
+  const piePalette = ['#73dfc9', '#73aaff', '#b49af7', '#ffbc77', '#ef899d', '#c2da78', '#5ec2e6', '#f2a65a', '#718699'];
+
+  function shiftMonth(ym, delta) {
+    const [y, m] = ym.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+  const initNow = new Date();
+  const curYM = `${initNow.getFullYear()}-${String(initNow.getMonth() + 1).padStart(2, '0')}`;
+  survStartMonth.value = curYM;
+  survEndMonth.value = curYM;
+  survStartMonth.max = curYM;
+  survEndMonth.max = curYM;
+
+  function renderSurveyPie(baseList) {
+    const mode = survPieMode.value;
+    const map = new Map();
+    let totalVal = 0;
+    for (const r of baseList) {
+      const ind = (r.industry && r.industry !== '—') ? r.industry : '其他';
+      const v = mode === 'stocks' ? 1 : (r.org_count || 0);
+      totalVal += v;
+      map.set(ind, (map.get(ind) || 0) + v);
+    }
+    const sorted = [...map.entries()].sort((a, b) => b[1] - a[1]);
+    const top = sorted.slice(0, 8);
+    const rest = sorted.slice(8);
+    if (rest.length) {
+      top.push(['其他行业', rest.reduce((s, [, v]) => s + v, 0)]);
+    }
+    survPieCenter.innerHTML = `<b>${totalVal}</b><small>${mode === 'stocks' ? '只获调研标的' : '家次机构调研'}</small>`;
+    survPieSub.textContent = `${survStartMonth.value} 至 ${survEndMonth.value} · 点击行业筛选列表`;
+    if (!totalVal) {
+      survPieRing.style.background = '#1b2c35';
+      survPieLegend.innerHTML = '<span style="color:var(--muted)">当前月份范围暂无调研数据</span>';
+      return;
+    }
+    let acc = 0;
+    const stops = [];
+    survPieLegend.replaceChildren(...top.map(([ind, val], idx) => {
+      const col = piePalette[idx % piePalette.length];
+      const p0 = (acc / totalVal * 100).toFixed(2);
+      acc += val;
+      const p1 = (acc / totalVal * 100).toFixed(2);
+      stops.push(`${col} ${p0}% ${p1}%`);
+      const div = document.createElement('div');
+      div.className = 'surv-leg-item' + (survInd.value === ind ? ' active' : '');
+      const pctStr = (val / totalVal * 100).toFixed(1) + '%';
+      div.innerHTML = `<span class="surv-leg-dot" style="background:${col}"></span><span class="surv-leg-name" title="${ind}">${ind}</span><span class="surv-leg-val">${pctStr} (${val})</span>`;
+      if (ind !== '其他行业') {
+        div.onclick = () => {
+          survInd.value = survInd.value === ind ? '' : ind;
+          renderSurveys();
+        };
+      }
+      return div;
+    }));
+    survPieRing.style.background = `conic-gradient(${stops.join(',')})`;
+  }
+  const survCols = [
+    ['name', '标的'],
+    ['kline', '180日K线'],
+    ['industry', '行业'],
+    ['percentile', '2年价格分位'],
+    ['org_count', '近30日调研机构数'],
+    ['survey_times', '调研次数'],
+    ['latest_date', '最近调研日'],
+    ['top_orgs', '参与机构示例']
+  ];
+  let survData = null, survRows = [], survSort = 'org_count', survDir = -1, survLoading = false;
+  const survKlineCache = new Map();
+  let activeSurvKline = '';
+  const survHeaders = survCols.map(([key, label]) => {
+    const th = document.createElement('th'), btn = document.createElement('button');
+    btn.textContent = label;
+    if (key === 'kline' || key === 'top_orgs') {
+      th.textContent = label;
+    } else {
+      btn.onclick = () => {
+        survDir = survSort === key ? -survDir : ['name', 'industry', 'percentile'].includes(key) ? 1 : -1;
+        survSort = key;
+        renderSurveys();
+      };
+      th.append(btn);
+    }
+    return th;
+  });
+  survHead.append(...survHeaders);
+
+  function showSurvKline(r, x, y) {
+    leaderTip.hidden = true;
+    activeSurvKline = r.code;
+    const renderTip = bars => {
+      if (!bars?.length) {
+        klineTip.innerHTML = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>暂无日线缓存</span></div>`;
+        return;
+      }
+      const posTxt = r.percentile != null ? `2年价格分位 ${r.percentile.toFixed(1)}%` : '2年价格分位 —';
+      klineTip.innerHTML = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>${r.industry || ''} · 近 ${bars.length} 日 K 线</span></div>` +
+        renderKlineSvg(bars) +
+        `<div class="kt-foot"><span>近30日 ${r.org_count} 家机构调研（${r.survey_times} 次）</span><span>${posTxt}</span></div>`;
+    };
+    if (survKlineCache.has(r.code)) {
+      renderTip(survKlineCache.get(r.code));
+      klineTip.hidden = false;
+      posTip(x, y);
+      return;
+    }
+    klineTip.innerHTML = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>正在加载 180 日 K 线…</span></div>`;
+    klineTip.hidden = false;
+    posTip(x, y);
+    fetch('/stock-kline/' + encodeURIComponent(r.code), { cache: 'no-store' })
+      .then(res => res.json())
+      .then(payload => {
+        const bars = payload?.kline || [];
+        survKlineCache.set(r.code, bars);
+        if (activeSurvKline === r.code && !klineTip.hidden) {
+          renderTip(bars);
+          posTip(x, y);
+        }
+      })
+      .catch(() => {
+        if (activeSurvKline === r.code && !klineTip.hidden) {
+          klineTip.innerHTML = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>K 线加载失败</span></div>`;
+        }
+      });
+  }
+
+  function setSubTab(which) {
+    const isSurvey = which === 'survey';
+    boardPane.hidden = isSurvey;
+    surveyPane.hidden = !isSurvey;
+    tabBoard.setAttribute('aria-selected', String(!isSurvey));
+    tabSurvey.setAttribute('aria-selected', String(isSurvey));
+    tabBoard.style.background = !isSurvey ? 'var(--accent)' : 'var(--panel)';
+    tabBoard.style.color = !isSurvey ? 'var(--bg)' : 'var(--muted)';
+    tabBoard.style.borderColor = !isSurvey ? 'var(--accent)' : 'var(--line)';
+    tabSurvey.style.background = isSurvey ? 'var(--accent)' : 'var(--panel)';
+    tabSurvey.style.color = isSurvey ? 'var(--bg)' : 'var(--muted)';
+    tabSurvey.style.borderColor = isSurvey ? 'var(--accent)' : 'var(--line)';
+    if (isSurvey && !survData) loadSurveys(false);
+  }
+  tabBoard.onclick = () => setSubTab('board');
+  tabSurvey.onclick = () => setSubTab('survey');
+
+  function renderSurveys() {
+    survHeaders.forEach((th, i) => {
+      if (survCols[i][0] === survSort) th.setAttribute('aria-sort', survDir === 1 ? 'ascending' : 'descending');
+      else th.removeAttribute('aria-sort');
+    });
+    const q = survSearch.value.trim().toLowerCase();
+    const baseList = survRows.filter(r =>
+      (!survPool.value || (r.in_pools && r.in_pools.length > 0)) &&
+      (!q || [r.code, r.name, r.industry, ...(r.top_orgs || [])].join(' ').toLowerCase().includes(q))
+    );
+    renderSurveyPie(baseList);
+    const list = baseList.filter(r => !survInd.value || r.industry === survInd.value);
+    list.sort((a, b) => {
+      const av = a[survSort], bv = b[survSort];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return survDir * (typeof av === 'string' ? av.localeCompare(bv, 'zh-CN') : av - bv)
+        || (b.org_count - a.org_count) || a.code.localeCompare(b.code);
+    });
+    survTotal.textContent = `显示 ${list.length} / ${survRows.length} 只标的`;
+    survEmpty.hidden = list.length > 0;
+    survBody.replaceChildren(...list.slice(0, 500).map(r => {
+      const tr = document.createElement('tr');
+      const url = `https://finance.baidu.com/stock/ab-${r.code}`;
+      const poolBadge = (r.in_pools && r.in_pools.length)
+        ? `<small style="color:#ffd166;font-weight:600">🔥 已入选：${r.in_pools.join(' / ')}</small>` : '';
+      const pctCls = r.percentile == null ? '' : (r.percentile <= 35 ? 'dn' : r.percentile >= 80 ? 'up' : '');
+      const pctTxt = r.percentile != null ? r.percentile.toFixed(1) + '%' : '—';
+      const priceSub = r.price != null ? `<small>现价 ${r.price.toFixed(2)}</small>` : '';
+      tr.innerHTML = `
+        <td><strong><a class="surv-link" href="${url}" target="_blank" rel="noopener" title="在百度股市通打开 ${r.name} 行情页">${r.name} ↗</a></strong><small><a class="surv-link" href="${url}" target="_blank" rel="noopener" style="color:var(--muted);border-bottom:0">${r.code}</a></small>${poolBadge}</td>
+        <td><button type="button" class="surv-kbtn">K线</button></td>
+        <td>${r.industry || '—'}</td>
+        <td class="${pctCls}">${pctTxt}${priceSub}</td>
+        <td class="good" style="font-weight:700">${r.org_count} 家</td>
+        <td>${r.survey_times} 次</td>
+        <td>${r.latest_date || '—'}</td>
+        <td style="white-space:normal;max-width:34em;color:var(--muted);font-size:12px">${(r.top_orgs || []).join('、') || '—'}</td>`;
+      const kbtn = tr.querySelector('.surv-kbtn');
+      kbtn.onpointerenter = e => showSurvKline(r, e.clientX, e.clientY);
+      kbtn.onpointermove = e => { if (!klineTip.hidden) posTip(e.clientX, e.clientY); };
+      kbtn.onpointerleave = kbtn.onblur = () => { klineTip.hidden = true; activeSurvKline = ''; };
+      kbtn.onfocus = () => { const box = kbtn.getBoundingClientRect(); showSurvKline(r, box.right, box.top); };
+      return tr;
+    }));
+  }
+
+  function loadSurveys(force = false) {
+    if (survLoading) return;
+    survLoading = true;
+    survRefresh.disabled = true;
+    const sm = survStartMonth.value || curYM;
+    const em = survEndMonth.value || curYM;
+    survMeta.textContent = `正在加载 ${sm} 至 ${em} 机构调研记录…`;
+    const qs = `?start_month=${encodeURIComponent(sm)}&end_month=${encodeURIComponent(em)}`;
+    fetch('/sector-surveys' + qs, force ? { method: 'POST', headers: { 'X-ETF-Refresh': '1' } } : { cache: 'no-store' })
+      .then(r => r.json())
+      .then(d => {
+        survData = d || {};
+        survRows = survData.rows || [];
+        if (survData.start_month) survStartMonth.value = survData.start_month;
+        if (survData.end_month) survEndMonth.value = survData.end_month;
+        const inds = [...new Set(survRows.map(r => r.industry).filter(x => x && x !== '—'))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+        const prev = survInd.value;
+        survInd.innerHTML = '<option value="">全部行业</option>' + inds.map(x => `<option value="${x}">${x}</option>`).join('');
+        if (inds.includes(prev)) survInd.value = prev;
+        survMeta.textContent = `Tushare 机构调研 · 区间 ${survData.start || ''} 至 ${survData.end || ''} · 共 ${survRows.length} 只获调研标的 · 更新于 ${survData.updated || ''}`;
+        renderSurveys();
+      })
+      .catch(() => { survMeta.textContent = '机构调研数据加载失败'; })
+      .finally(() => { survLoading = false; survRefresh.disabled = false; });
+  }
+  survPresets.forEach(btn => {
+    btn.onclick = () => {
+      const m = Number(btn.dataset.months || 1);
+      survEndMonth.value = curYM;
+      survStartMonth.value = shiftMonth(curYM, -(m - 1));
+      survPresets.forEach(b => b.classList.toggle('active', b === btn));
+      loadSurveys(false);
+    };
+  });
+  const onMonthPick = () => {
+    survPresets.forEach(b => b.classList.remove('active'));
+    loadSurveys(false);
+  };
+  survStartMonth.onchange = onMonthPick;
+  survEndMonth.onchange = onMonthPick;
+  survPieMode.onchange = renderSurveys;
+  survPool.onchange = survInd.onchange = renderSurveys;
+  survSearch.oninput = renderSurveys;
+  survRefresh.onclick = () => loadSurveys(true);
+
   window.addEventListener('hashchange', () => { if (location.hash === '#sectors') load(false); });
   if (location.hash === '#sectors') load(false);
 })();

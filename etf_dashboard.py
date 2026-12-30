@@ -18,8 +18,7 @@ HOST = "%s:%d" % ADDRESS
 URL = "http://" + HOST
 busy = Lock()
 failed = False
-token_path = ROOT / ".sxdata-token"
-daily_mode = "--daily" in sys.argv or not (market_mcp.configured() or (token_path.exists() and token_path.stat().st_size))
+daily_mode = "--daily" in sys.argv or not market_mcp.configured()
 ARCHIVE = ROOT / ".sx-cache" / "closing"
 
 
@@ -73,23 +72,34 @@ def refresh_window(now):
 
 
 def stock_scheduled(now):
-    """Refresh hourly from 09:30 through 15:30 on weekdays."""
-    return now.weekday() < 5 and now.hour in (9, 10, 11, 13, 14, 15) and now.minute == 30
+    """Auto-refresh Tushare因子 once daily at 15:30 on weekdays."""
+    return now.weekday() < 5 and now.strftime("%H:%M") == "15:30"
 
 
 def duckhead_scheduled(now):
-    """Auto-scan all A-shares + HK stocks at 12:00 and 14:00 on weekdays."""
-    return now.weekday() < 5 and now.strftime("%H:%M") in {"12:00", "14:00"}
+    """Auto-scan 我的因子 (A-shares + HK stocks) once daily at 17:00 on weekdays."""
+    return now.weekday() < 5 and now.strftime("%H:%M") == "17:00"
+
+
+def sector_scheduled(now):
+    """Auto-refresh 板块追踪 every 30 minutes during trading sessions on weekdays."""
+    return now.weekday() < 5 and (
+        (in_trading_session(now) and now.minute in (0, 30))
+        or now.strftime("%H:%M") in {"11:30", "15:00"}
+    )
+
+
+def backtest_scheduled(now):
+    """Auto-refresh 选妃回测 once daily at 17:00 on weekdays."""
+    return now.weekday() < 5 and now.strftime("%H:%M") == "17:00"
 
 
 def scheduled(now, first=False):
     if not refresh_window(now):
         return False
-    if first or now.strftime("%H:%M") in {"09:15", "11:30", "15:00", "15:05"}:
+    if first or now.strftime("%H:%M") in {"09:30", "11:30", "15:00", "15:05"}:
         return True
-    if daily_mode:
-        return in_trading_session(now) and now.minute % 15 == 0
-    return in_trading_session(now) or now.strftime("%H:%M") in {"11:31", "15:01"}
+    return in_trading_session(now) and now.minute in (0, 30)
 
 
 def refresh():
@@ -101,13 +111,13 @@ def refresh():
     md = ROOT / f".report-{uuid4().hex}.md"
     html = md.with_suffix(".html")
     try:
-        source = "mcp" if market_mcp.configured() else ("tencent" if daily_mode else "sxdata")
+        source = "mcp" if market_mcp.configured() else "tencent"
         cmd = [sys.executable, "etf_analysis.py", "--source", source, "--no-ai",
                "--require-current", "--output", str(md), "--html", str(html)]
         try:
             subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
         except subprocess.CalledProcessError as exc:
-            if source in ("mcp", "sxdata") and exc.returncode != 2:
+            if source == "mcp" and exc.returncode != 2:
                 print("首选源刷新失败，自动回退腾讯财经行情", flush=True)
                 cmd[3] = "tencent"
                 subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
@@ -143,27 +153,41 @@ def monitor():
                     print("刷新失败，保留原报告", exc, flush=True)
                 finally:
                     busy.release()
+        if sector_scheduled(now):
+            try:
+                from sector_screen import snapshot as sector_snapshot
+                sector_snapshot(force=True)
+                print(now, "已触发板块追踪每 30 分钟定时刷新", flush=True)
+            except Exception as exc:
+                print("板块定时刷新触发失败", exc, flush=True)
         if stock_scheduled(now):
             try:
-                from stock_screen import snapshot as stock_snapshot
-                stock_snapshot()
-                print(now, "已触发个股每小时刷新检查", flush=True)
+                from tushare_factor_screen import snapshot as stock_snapshot
+                stock_snapshot(force=True)
+                print(now, "已触发 Tushare因子 15:30 定时刷新", flush=True)
             except Exception as exc:
-                print("个股定时刷新触发失败", exc, flush=True)
+                print("Tushare因子定时刷新触发失败", exc, flush=True)
         if duckhead_scheduled(now):
             try:
                 from duckhead_screen import snapshot as duckhead_snapshot
                 duckhead_snapshot(force=True)
-                print(now, "已触发纯体态选妃定时全市场扫描(A+港股)", flush=True)
+                print(now, "已触发我的因子 17:00 定时全市场扫描(A+港股)", flush=True)
             except Exception as exc:
-                print("纯体态选妃定时扫描触发失败", exc, flush=True)
+                print("我的因子定时扫描触发失败", exc, flush=True)
+        if backtest_scheduled(now):
+            try:
+                from selection_backtest import snapshot as backtest_snapshot
+                backtest_snapshot(force=True)
+                print(now, "已触发选妃回测 17:00 定时刷新", flush=True)
+            except Exception as exc:
+                print("回测定刷新触发失败", exc, flush=True)
         first = False
         time.sleep(60 - (time.time() - 20) % 60)
 
 
 class Dashboard(BaseHTTPRequestHandler):
     def stocks(self, force=False):
-        from stock_screen import snapshot
+        from tushare_factor_screen import snapshot
         payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -207,6 +231,27 @@ class Dashboard(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def sector_surveys(self, force=False, start_month="", end_month=""):
+        from sector_screen import fetch_inst_surveys
+        payload = json.dumps(
+            fetch_inst_surveys(30, force=force, start_month=start_month, end_month=end_month),
+            ensure_ascii=False,
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def stock_kline(self, code):
+        from sector_screen import fetch_stock_kline180
+        payload = json.dumps(fetch_stock_kline180(code), ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def log_request(self, *args):
         if self.path != "/status":
             super().log_request(*args)
@@ -220,9 +265,20 @@ class Dashboard(BaseHTTPRequestHandler):
             return self.backtest()
         if self.headers.get("Host") == HOST and self.path == "/sectors":
             return self.sectors()
+        if self.headers.get("Host") == HOST and self.path.startswith("/sector-surveys"):
+            from urllib.parse import parse_qs, urlsplit
+            qs = parse_qs(urlsplit(self.path).query)
+            return self.sector_surveys(
+                force=False,
+                start_month=(qs.get("start_month") or [""])[0],
+                end_month=(qs.get("end_month") or [""])[0],
+            )
         leader_m = re.fullmatch(r"/sector-leaders/([A-Za-z0-9_]+)", self.path)
         if self.headers.get("Host") == HOST and leader_m:
             return self.sector_leaders(leader_m[1])
+        kline_m = re.fullmatch(r"/stock-kline/([A-Za-z0-9_.]+)", self.path)
+        if self.headers.get("Host") == HOST and kline_m:
+            return self.stock_kline(kline_m[1])
         if self.headers.get("Host") == HOST and self.path == "/status":
             self.send_response(200)
             self.send_header("Cache-Control", "no-store")
@@ -250,13 +306,15 @@ class Dashboard(BaseHTTPRequestHandler):
             content = content[:start] + (stock_view() + duckhead_view() + sector_view() + backtest_view()).encode() + content[end:]
             if b'href="#duckhead"' not in content:
                 content = content.replace(b'<a href="#stocks">\xe4\xb8\xaa\xe8\x82\xa1</a>',
-                                          '<a href="#stocks">钱+体态选妃</a>\n<a href="#duckhead">纯体态选妃</a>\n<a href="#sectors">板块追踪</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
+                                          '<a href="#stocks">Tushare因子</a>\n<a href="#duckhead">我的因子</a>\n<a href="#sectors">板块追踪</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
             else:
-                content = content.replace('<a href="#stocks">个股</a>'.encode(), '<a href="#stocks">钱+体态选妃</a>'.encode(), 1)
-                content = content.replace('<a href="#duckhead">老鸭头</a>'.encode(), '<a href="#duckhead">纯体态选妃</a>'.encode(), 1)
+                content = content.replace('<a href="#stocks">个股</a>'.encode(), '<a href="#stocks">Tushare因子</a>'.encode(), 1)
+                content = content.replace('<a href="#stocks">钱+体态选妃</a>'.encode(), '<a href="#stocks">Tushare因子</a>'.encode(), 1)
+                content = content.replace('<a href="#duckhead">老鸭头</a>'.encode(), '<a href="#duckhead">我的因子</a>'.encode(), 1)
+                content = content.replace('<a href="#duckhead">纯体态选妃</a>'.encode(), '<a href="#duckhead">我的因子</a>'.encode(), 1)
                 if b'href="#sectors"' not in content:
-                    content = content.replace('<a href="#duckhead">纯体态选妃</a>'.encode(),
-                                              '<a href="#duckhead">纯体态选妃</a>\n<a href="#sectors">板块追踪</a>'.encode(), 1)
+                    content = content.replace('<a href="#duckhead">我的因子</a>'.encode(),
+                                              '<a href="#duckhead">我的因子</a>\n<a href="#sectors">板块追踪</a>'.encode(), 1)
                 if b'href="#backtest"' not in content:
                     content = content.replace('<a href="#sectors">板块追踪</a>'.encode(),
                                               '<a href="#sectors">板块追踪</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
@@ -329,6 +387,15 @@ class Dashboard(BaseHTTPRequestHandler):
         if (self.path == "/sectors" and self.headers.get("Host") == HOST
                 and self.headers.get("Origin") == URL and self.headers.get("X-ETF-Refresh") == "1"):
             return self.sectors(force=True)
+        if (self.path.startswith("/sector-surveys") and self.headers.get("Host") == HOST
+                and self.headers.get("Origin") == URL and self.headers.get("X-ETF-Refresh") == "1"):
+            from urllib.parse import parse_qs, urlsplit
+            qs = parse_qs(urlsplit(self.path).query)
+            return self.sector_surveys(
+                force=True,
+                start_month=(qs.get("start_month") or [""])[0],
+                end_month=(qs.get("end_month") or [""])[0],
+            )
         if not self.allowed() or self.headers.get("X-ETF-Refresh") != "1":
             return self.send_error(403)
         if not refresh_window(datetime.now(CHINA_TIME)):

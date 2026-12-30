@@ -159,13 +159,17 @@ def assess(r):
     gain10=r.get('gain') if r.get('gain') is not None else r.get('ret10')
     gain20=r.get('gain20')
     bias20=r.get('bias20')
-    if ret3 is not None and ret3>=OVEREXTEND_RET3:
+    hot_sec = bool(r.get('hot_sector'))
+    ret3_lim = 25.0 if hot_sec else OVEREXTEND_RET3
+    week_lim = 25.0 if hot_sec else OVEREXTEND_WEEK
+    gain20_lim = 28.0 if hot_sec else OVEREXTEND_GAIN20
+    if ret3 is not None and ret3>=ret3_lim:
         over.append(f'3日涨{ret3:.1f}%透支')
-    if week is not None and week>=OVEREXTEND_WEEK:
+    if week is not None and week>=week_lim:
         over.append(f'周涨{week:.1f}%透支')
     if gain10 is not None and gain10>=OVEREXTEND_GAIN10:
         over.append(f'两周涨{gain10:.1f}%透支')
-    if gain20 is not None and gain20>=OVEREXTEND_GAIN20 - 1e-10:
+    if gain20 is not None and gain20>=gain20_lim - 1e-10:
         over.append(f'月涨{gain20:.1f}%透支')
     if bias20 is not None and bias20>=OVEREXTEND_BIAS20:
         over.append(f'偏离MA20 +{bias20:.1f}%透支')
@@ -404,9 +408,12 @@ def apply_chip_metrics(row, cyq, cyq_day=""):
         if headroom is None or headroom < 15.0 - 1e-10 or row["winner_rate"] > 35.0 + 1e-10:
             row["patterns"] = [p for p in pats if p != DEEP_DROP_SPACE]
             pats = row["patterns"]
+    hot_sec = bool(row.get("hot_sector"))
     low_digest_exempt = ((LOW_TEST_DIGEST in pats or BOTTOM_VOL_FLAT in pats) and _is_low_position(row))
     low_channel_exempt = ((CHANNEL_PULLBACK in pats and _is_low_position(row)) or PIVOT_LOW_BUY in pats or TRENDLINE_SUPPORT in pats)
-    min_room = 0.0 if low_digest_exempt else (5.0 if low_channel_exempt else 10.0)
+    if hot_sec and low_channel_exempt:
+        low_digest_exempt = True
+    min_room = 0.0 if low_digest_exempt else (5.0 if (low_channel_exempt or hot_sec) else 10.0)
     near_trap = (not low_digest_exempt) and trapped >= 15.0 and headroom is not None and headroom <= min_room
     if near_trap:
         row["chip_risk"] = dict(
@@ -487,9 +494,18 @@ def build(screen,force=True,base_pool=None):
             r['confirmed']=False
             r['flow_state']='日线或市值待补齐'
         screen.apply_selection(r,day)
-    flow_history.set_progress('核对 Tushare 筹码分布（cyq_perf）…', 80)
+    flow_history.set_progress('核对热门板块与 Tushare 筹码分布（cyq_perf）…', 80)
+    hot_ctx = {}
+    profiles = screen.load_profiles()
+    try:
+        import sector_screen
+        hot_ctx = sector_screen.load_hot_sector_context(day)
+    except Exception:
+        hot_ctx = {}
     cyq_map,cyq_day=load_cyq_perf(days,force=False)
     for c,r in rows.items():
+        if hot_ctx:
+            sector_screen.tag_hot_sector(r, hot_ctx, profiles)
         apply_chip_metrics(r,cyq_map.get(c),cyq_day)
         if r.get('flow_state') != '日线或市值待补齐':
             assess(r)

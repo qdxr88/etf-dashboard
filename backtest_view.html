@@ -88,8 +88,8 @@
 </style>
 
 <div class="bt-switch" role="tablist" aria-label="切换选妃回测明细">
-<button type="button" role="tab" data-src="stocks" aria-selected="true" id="bt-tab-stocks">钱+体态选妃明细</button>
-<button type="button" role="tab" data-src="duckhead" aria-selected="false" id="bt-tab-duckhead">纯体态选妃明细</button>
+<button type="button" role="tab" data-src="stocks" aria-selected="true" id="bt-tab-stocks">Tushare因子明细</button>
+<button type="button" role="tab" data-src="duckhead" aria-selected="false" id="bt-tab-duckhead">我的因子明细</button>
 <span class="muted" style="font-size:13px;margin-left:auto">两个选妃界面数据完全独立统计与展示</span>
 </div>
 
@@ -160,7 +160,7 @@
 
 <details style="margin-top:16px">
 <summary>回测口径与本地存档说明</summary>
-<p><b>每日全池自动保存（含新入选 + 留池观察，历史不可篡改）</b>　每次运行「钱+体态选妃」或「纯体态选妃」完成后，系统会自动把当日池内**全部标的**（含当日新触发标的 + 之前入选仍在观察池中的标的）保存到本地 <code>.sx-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.sx-cache/backtest/duckhead/YYYY-MM-DD.json</code>，并自动记录每只标的的<b>当日涨跌幅</b>以及后续 T+1 ~ T+5 收益。</p>
+<p><b>每日全池自动保存（含新入选 + 留池观察，历史不可篡改）</b>　每次运行「Tushare因子」或「我的因子」完成后，系统会自动把当日池内**全部标的**（含当日新触发标的 + 之前入选仍在观察池中的标的）保存到本地 <code>.sx-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.sx-cache/backtest/duckhead/YYYY-MM-DD.json</code>，并自动记录每只标的的<b>当日涨跌幅</b>以及后续 T+1 ~ T+5 收益。</p>
 <p><b>5 日收益计算</b>　以选入日（T0）前复权收盘价为基准，分别计算后续第 1 至第 5 个交易日（T+1 ~ T+5）收盘累计涨跌幅；<b>5日最高</b>为 T+1~T+5 期间盘中最高价相对选入日收盘的最大浮盈，<b>5日最大回撤</b>为期间盘中最低价相对选入日收盘的最大跌幅。胜率为对应交易日收益 &gt; 0% 的标的占比。</p>
 </details>
 
@@ -275,8 +275,8 @@
   function renderActivePanel() {
     if (!payload) return;
     const sec = payload[activeSrc];
-    tabStocks.textContent = `钱+体态选妃明细（${payload.stocks.summary.total_picks}）`;
-    tabDuck.textContent = `纯体态选妃明细（${payload.duckhead.summary.total_picks}）`;
+    tabStocks.textContent = `Tushare因子明细（${payload.stocks.summary.total_picks}）`;
+    tabDuck.textContent = `我的因子明细（${payload.duckhead.summary.total_picks}）`;
     tabStocks.setAttribute('aria-selected', String(activeSrc === 'stocks'));
     tabDuck.setAttribute('aria-selected', String(activeSrc === 'duckhead'));
     batchTitle.textContent = `${sec.label} · 每日选入批次汇总（共 ${sec.batches.length} 天）`;
@@ -475,9 +475,9 @@
       : (trackedDays.has(day) ? '日线回测' : '待首个交易日行情');
     box.innerHTML = `<div class="bt-day-tabs" role="tablist" aria-label="近 15 日选股表现日期切换">${dayTabs}</div>
       <strong>首日表现对比 · ${esc(day)} 入选 · ${modeLabel}</strong>
-      <div>钱+体态 ${picks[0].length} 只 · 纯体态 ${picks[1].length} 只 · 重合 ${picks.flat().length-unique} 只 · 去重 ${unique} 只
-      ${a && b && a.avg != null && b.avg != null ? '<br>钱+体态相对纯体态　平均收益差 '+diff(a.avg-b.avg)+'　上涨率差 '+diff(a.rate-b.rate) : ''}</div>
-      <div class="bt-subtable-wrap"><table class="bt-subtable"><thead><tr><th rowspan="2">${sortButton('name','形态')}</th><th colspan="4" style="text-align:center;color:var(--accent)">钱+体态选妃</th><th colspan="4" style="text-align:center;color:#7eb6ff">纯体态选妃</th></tr>
+      <div>Tushare因子 ${picks[0].length} 只 · 我的因子 ${picks[1].length} 只 · 重合 ${picks.flat().length-unique} 只 · 去重 ${unique} 只
+      ${a && b && a.avg != null && b.avg != null ? '<br>Tushare因子相对我的因子　平均收益差 '+diff(a.avg-b.avg)+'　上涨率差 '+diff(a.rate-b.rate) : ''}</div>
+      <div class="bt-subtable-wrap"><table class="bt-subtable"><thead><tr><th rowspan="2">${sortButton('name','因子/形态')}</th><th colspan="4" style="text-align:center;color:var(--accent)">Tushare因子</th><th colspan="4" style="text-align:center;color:#7eb6ff">我的因子</th></tr>
       <tr>${heading(0)}${heading(1)}</tr></thead><tbody>${[lines[0],...patterns].map(p=>`<tr><td>${esc(p.name||'全部标的')}</td>${p.values.map((s,i)=>cells(s,i,p.name)).join('')}</tr>`).join('')}</tbody></table></div>
       <small class="muted">保留近 15 个选入日期选项卡，历史入选标的永久只增不删。点击表头切换升降序，点击上涨 / 有效数量查看对应日期的逐股明细。多形态分别计入，全部标的按代码去重。</small>`;
     box.querySelector('.bt-subtable-wrap').scrollLeft = scrollLeft;
@@ -579,7 +579,7 @@
     const blob = new Blob(['\ufeff' + lines.join('\r\n')], {type: 'text/csv;charset=utf-8'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    const label = activeSrc === 'stocks' ? '钱体态选妃回测' : '纯体态选妃回测';
+    const label = activeSrc === 'stocks' ? 'Tushare因子回测' : '我的因子回测';
     a.download = `${label}_${filteredRows.length}条.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);

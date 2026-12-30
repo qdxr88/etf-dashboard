@@ -671,6 +671,13 @@ def fetch_sector_leaders(code, count=5):
         except (requests.RequestException, ValueError, TypeError):
             if attempt == 0:
                 time.sleep(0.25)
+    # Attach 30-day institutional survey counts when cached locally
+    try:
+        surv_map = _cached_survey_counts()
+        for it in leaders:
+            it["org_count"] = surv_map.get(it["code"], 0)
+    except Exception:
+        pass
     payload = dict(code=code, total=total, leaders=leaders)
     _LEADERS_CACHE[code] = (time.time(), payload)
     return payload
@@ -695,6 +702,397 @@ def snapshot(force=False):
     report["error"] = error
     report["progress"] = dict(progress)
     return report
+
+
+def _norm_board_name(name):
+    s = str(name or "").strip()
+    for suf in ("概念", "板块", "指数", "行业"):
+        if len(s) > 2 and s.endswith(suf):
+            s = s[:-len(suf)]
+    return s
+
+
+def load_hot_sector_context(day_str=""):
+    """Load current hot industries & concepts from local sector report + Tushare sector moneyflow (3h cache)."""
+    day_key = str(day_str or datetime.now(CHINA_TIME).date().isoformat()).replace("-", "")
+    cache_path = REPORT.parent / f"hot_ctx_{day_key}.json"
+    if cache_path.exists() and time.time() - cache_path.stat().st_mtime < 3 * 3600:
+        try:
+            data = json.loads(cache_path.read_bytes())
+            if isinstance(data, dict) and (data.get("industries") or data.get("concepts")):
+                return data
+        except (OSError, ValueError):
+            pass
+
+    industries = []
+    concepts = []
+    seen_ind = set()
+    seen_con = set()
+
+    def _add(target, seen, name):
+        n = str(name or "").strip()
+        if not n or len(n) < 2 or is_noise_sector(n):
+            return
+        key = _norm_board_name(n)
+        if key and key not in seen:
+            seen.add(key)
+            target.append(n)
+
+    # 1. Local Sector Tracker report (.sx-cache/sectors/report.json)
+    if REPORT.exists():
+        try:
+            rep = json.loads(REPORT.read_bytes())
+            rows = rep.get("rows") or []
+            ind_rows = [r for r in rows if r.get("board_type") == "行业" and not r.get("watch_only")]
+            con_rows = [r for r in rows if r.get("board_type") == "概念" and not r.get("watch_only")]
+            ind_rows.sort(key=lambda r: (-len(r.get("patterns") or []), -(r.get("ret1") or 0)))
+            con_rows.sort(key=lambda r: (-len(r.get("patterns") or []), -(r.get("ret1") or 0)))
+            for r in ind_rows[:20]:
+                if len(r.get("patterns") or []) >= 2 or (r.get("ret1") or 0) > 0:
+                    _add(industries, seen_ind, r.get("name"))
+            for r in con_rows[:30]:
+                if len(r.get("patterns") or []) >= 2 or (r.get("ret1") or 0) >= 1.5:
+                    _add(concepts, seen_con, r.get("name"))
+        except (OSError, ValueError):
+            pass
+
+    # 2. Tushare THS industry & concept net-inflow top leaders
+    try:
+        import stock_risks
+        for delta in range(0, 6):
+            td = (datetime.now(CHINA_TIME).date() - timedelta(days=delta)).strftime("%Y%m%d")
+            ind_mf = stock_risks._ts_pro_records(
+                "moneyflow_ind_ths", dict(trade_date=td, limit=100),
+                fields="industry,pct_change,net_amount",
+            )
+            if ind_mf:
+                ind_mf.sort(key=lambda x: float(x.get("net_amount") or 0), reverse=True)
+                for r in ind_mf[:12]:
+                    if float(r.get("net_amount") or 0) > 0 and float(r.get("pct_change") or 0) > 0:
+                        _add(industries, seen_ind, r.get("industry"))
+                con_mf = stock_risks._ts_pro_records(
+                    "moneyflow_cnt_ths", dict(trade_date=td, limit=200),
+                    fields="name,pct_change,net_amount",
+                )
+                if con_mf:
+                    con_mf.sort(key=lambda x: float(x.get("net_amount") or 0), reverse=True)
+                    for r in con_mf[:15]:
+                        if float(r.get("net_amount") or 0) > 0 and float(r.get("pct_change") or 0) > 0:
+                            _add(concepts, seen_con, r.get("name"))
+                break
+    except Exception:
+        pass
+
+    ctx = {
+        "day": day_str or datetime.now(CHINA_TIME).date().isoformat(),
+        "industries": industries,
+        "concepts": concepts,
+        "ind_norms": {_norm_board_name(n): n for n in industries},
+        "con_norms": {_norm_board_name(n): n for n in concepts},
+    }
+    if industries or concepts:
+        save(cache_path, ctx)
+    return ctx
+
+
+def tag_hot_sector(row, ctx, profiles=None):
+    """Tag a stock row with hot_sector=True and matched hot_sectors names."""
+    if not ctx or not isinstance(row, dict):
+        row["hot_sector"] = False
+        row["hot_sectors"] = []
+        return False
+    matched = []
+    seen = set()
+    ind_norms = ctx.get("ind_norms") or {}
+    con_norms = ctx.get("con_norms") or {}
+
+    ind = str(row.get("industry") or "").strip()
+    ind_n = _norm_board_name(ind)
+    if ind_n and len(ind_n) >= 2:
+        if ind_n in ind_norms:
+            matched.append(ind_norms[ind_n])
+            seen.add(ind_norms[ind_n])
+        else:
+            for k, orig in ind_norms.items():
+                if len(k) >= 2 and (k in ind_n or ind_n in k) and orig not in seen:
+                    matched.append(orig)
+                    seen.add(orig)
+                    break
+
+    if profiles:
+        prof = profiles.get(row.get("code"))
+        for b in (prof.get("boards") or []) if isinstance(prof, dict) else []:
+            bn = _norm_board_name(b)
+            if not bn or len(bn) < 2:
+                continue
+            hit = con_norms.get(bn) or ind_norms.get(bn)
+            if hit and hit not in seen:
+                matched.append(hit)
+                seen.add(hit)
+                if len(matched) >= 3:
+                    break
+
+    row["hot_sector"] = bool(matched)
+    row["hot_sectors"] = matched[:3]
+    return row["hot_sector"]
+
+
+def _cached_survey_counts():
+    today_ymd = datetime.now(CHINA_TIME).strftime("%Y%m%d")
+    candidates = sorted(REPORT.parent.glob("inst_surveys_*.json"), reverse=True)
+    for p in candidates[:2]:
+        try:
+            d = json.loads(p.read_bytes())
+            return {r["code"]: int(r.get("org_count") or 0) for r in (d.get("rows") or []) if r.get("code")}
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def _load_stock_industry_map():
+    ind_map = {}
+    sb = ROOT / ".sx-cache" / "tushare_funds" / "stock_basic_.json"
+    if sb.exists():
+        try:
+            raw = json.loads(sb.read_bytes())
+            if isinstance(raw, dict):
+                for code, info in raw.items():
+                    if isinstance(info, dict) and info.get("industry"):
+                        ind_map[str(code)[:6]] = str(info["industry"])
+        except (OSError, ValueError):
+            pass
+    return ind_map
+
+
+def _load_pool_tags():
+    tags = {}
+    for label, p, key in (
+        ("Tushare因子", ROOT / ".sx-cache" / "tushare_factors" / "report.json", "selected"),
+        ("我的因子", ROOT / ".sx-cache" / "duckhead" / "report.json", "rows"),
+    ):
+        if p.exists():
+            try:
+                d = json.loads(p.read_bytes())
+                for r in d.get(key) or []:
+                    c = str(r.get("code") or "")
+                    if c:
+                        tags.setdefault(c, []).append(label)
+            except (OSError, ValueError):
+                pass
+    return tags
+
+
+def _month_bounds(ym_str, today):
+    """Return (first_day, last_day) date objects for a 'YYYY-MM' string, clamped to today."""
+    import calendar
+    y, m = int(ym_str[:4]), int(ym_str[5:7])
+    first = datetime(y, m, 1).date()
+    last = datetime(y, m, calendar.monthrange(y, m)[1]).date()
+    if last > today:
+        last = today
+    return first, last
+
+
+def _iter_months(start_ym, end_ym):
+    y, m = int(start_ym[:4]), int(start_ym[5:7])
+    ey, em = int(end_ym[:4]), int(end_ym[5:7])
+    out = []
+    while (y, m) <= (ey, em) and len(out) < 12:
+        out.append(f"{y:04d}-{m:02d}")
+        m += 1
+        if m > 12:
+            m = 1
+            y += 1
+    return out
+
+
+def _fetch_survey_month(ym_str, today, force=False):
+    """Fetch & cache raw Tushare stk_surv records for one calendar month ('YYYY-MM')."""
+    first_d, last_d = _month_bounds(ym_str, today)
+    if first_d > today:
+        return []
+    is_current = (ym_str == today.strftime("%Y-%m"))
+    cache_path = REPORT.parent / f"inst_surveys_m_{ym_str.replace('-', '')}.json"
+    if not force and cache_path.exists():
+        # Past months are immutable; current month caches for 6 hours
+        if (not is_current) or (time.time() - cache_path.stat().st_mtime < 6 * 3600):
+            try:
+                data = json.loads(cache_path.read_bytes())
+                if isinstance(data, list):
+                    return data
+            except (OSError, ValueError):
+                pass
+    import stock_risks
+    raw_rows = []
+    offset = 0
+    for _ in range(45):
+        batch = stock_risks._ts_pro_records(
+            "stk_surv",
+            dict(
+                start_date=first_d.strftime("%Y%m%d"),
+                end_date=last_d.strftime("%Y%m%d"),
+                limit=400,
+                offset=offset,
+            ),
+            fields="ts_code,name,surv_date,rece_org",
+        )
+        if not batch:
+            break
+        raw_rows.extend(batch)
+        if len(batch) < 400:
+            break
+        offset += len(batch)
+    compact = [
+        [
+            str(x.get("ts_code") or "")[:6],
+            str(x.get("name") or "").strip(),
+            str(x.get("surv_date") or "").strip(),
+            str(x.get("rece_org") or "").strip(),
+        ]
+        for x in raw_rows
+        if len(str(x.get("ts_code") or "")) >= 6
+    ]
+    if compact or not is_current:
+        save(cache_path, compact)
+    return compact
+
+
+def fetch_inst_surveys(days=30, force=False, start_month="", end_month=""):
+    """Fetch & aggregate Tushare stk_surv institutional surveys by month range, ranked by stock."""
+    now = datetime.now(CHINA_TIME)
+    today = now.date()
+    cur_ym = today.strftime("%Y-%m")
+    sm = start_month if re.fullmatch(r"\d{4}-\d{2}", str(start_month or "")) else cur_ym
+    em = end_month if re.fullmatch(r"\d{4}-\d{2}", str(end_month or "")) else cur_ym
+    if sm > em:
+        sm, em = em, sm
+    if em > cur_ym:
+        em = cur_ym
+    if sm > em:
+        sm = em
+    months = _iter_months(sm, em)
+    start_d, _ = _month_bounds(months[0], today)
+    _, end_d = _month_bounds(months[-1], today)
+
+    raw_rows = []
+    with ThreadPoolExecutor(min(3, max(1, len(months)))) as pool:
+        for chunk in pool.map(lambda m: _fetch_survey_month(m, today, force=force), months):
+            raw_rows.extend(chunk)
+
+    ind_map = _load_stock_industry_map()
+    pool_tags = _load_pool_tags()
+    by_code = {}
+    for code, name, sdate, org in raw_rows:
+        sday = f"{sdate[:4]}-{sdate[4:6]}-{sdate[6:8]}" if len(sdate) == 8 and sdate.isdigit() else sdate
+        entry = by_code.setdefault(code, dict(
+            code=code, name=name or code, industry=ind_map.get(code, ""),
+            pairs=set(), dates=set(), orgs=[], org_seen=set(), latest="",
+        ))
+        if sday:
+            entry["dates"].add(sday)
+            if sday > entry["latest"]:
+                entry["latest"] = sday
+        if org:
+            entry["pairs"].add((sday, org))
+            if org not in entry["org_seen"]:
+                entry["org_seen"].add(org)
+                if len(entry["orgs"]) < 6:
+                    entry["orgs"].append(org)
+        else:
+            entry["pairs"].add((sday, f"anon-{len(entry['pairs'])}"))
+
+    rows = []
+    for code, e in by_code.items():
+        rows.append(dict(
+            code=code,
+            name=e["name"],
+            industry=e["industry"] or "—",
+            org_count=len(e["pairs"]),
+            survey_times=len(e["dates"]),
+            latest_date=e["latest"],
+            top_orgs=e["orgs"],
+            in_pools=pool_tags.get(code, []),
+        ))
+    rows.sort(key=lambda r: (-r["org_count"], -r["survey_times"], r["latest_date"], r["code"]))
+    _attach_survey_percentiles(rows)
+    payload = dict(
+        start_month=months[0],
+        end_month=months[-1],
+        start=start_d.isoformat(),
+        end=end_d.isoformat(),
+        updated=now.strftime("%Y-%m-%d %H:%M"),
+        total=len(rows),
+        rows=rows,
+    )
+    # Keep latest single-month snapshot file for fast leader-popup count lookup
+    if months[-1] == cur_ym and rows:
+        save(REPORT.parent / f"inst_surveys_{today.strftime('%Y%m%d')}.json", payload)
+    return payload
+
+
+def _attach_survey_percentiles(rows):
+    """Compute 2-year price percentile for each surveyed stock using local duckhead 2y bars + live quotes."""
+    duck_bars = ROOT / ".sx-cache" / "duckhead" / "bars"
+    live_quotes = {}
+    try:
+        import duckhead_screen
+        syms = [duckhead_screen._tencent_symbol(r["code"]) for r in rows if r.get("code")]
+        live_quotes = duckhead_screen.fetch_tencent_quotes(syms)
+    except Exception:
+        live_quotes = {}
+    for r in rows:
+        code = r.get("code")
+        if not code:
+            continue
+        p = duck_bars / f"{code}.json"
+        if not p.exists():
+            continue
+        try:
+            d = json.loads(p.read_bytes())
+            bars = d.get("adjusted") or []
+            if not bars:
+                continue
+            closes = [float(b[2]) for b in bars if len(b) >= 3 and b[2]]
+            sym = ("sh" if code.startswith(("6", "9")) else "sz" if code.startswith(("0", "2", "3")) else "bj") + code
+            q = live_quotes.get(sym)
+            cur = float(q["price"]) if (q and q.get("price")) else closes[-1]
+            if q and q.get("day") and q["day"] > bars[-1][0]:
+                closes.append(cur)
+            elif q and q.get("day") == bars[-1][0]:
+                closes[-1] = cur
+            if closes and cur > 0:
+                pct = round(100.0 * sum(1 for x in closes if x <= cur) / len(closes), 1)
+                r["price"] = round(cur, 2)
+                r["percentile"] = pct
+        except (OSError, ValueError, TypeError):
+            continue
+
+
+def fetch_stock_kline180(code):
+    """Return 180-day OHLCV bars for one stock from local 2-year cache + live intraday bar."""
+    code = str(code or "").strip()
+    if not code:
+        return dict(code="", kline=[])
+    p = ROOT / ".sx-cache" / "duckhead" / "bars" / f"{code}.json"
+    bars, vol = [], {}
+    if p.exists():
+        try:
+            d = json.loads(p.read_bytes())
+            bars = d.get("adjusted") or []
+            vol = d.get("volume") or {}
+        except (OSError, ValueError):
+            pass
+    if bars:
+        try:
+            import duckhead_screen
+            sym = duckhead_screen._tencent_symbol(code)
+            q = duckhead_screen.fetch_tencent_quotes([sym]).get(sym)
+            if q:
+                bars, vol = duckhead_screen._overlay_live_bar(bars, vol, q)
+        except Exception:
+            pass
+    kline = make_kline60(bars, vol) if bars else []
+    return dict(code=code, kline=kline)
 
 
 if __name__ == "__main__":

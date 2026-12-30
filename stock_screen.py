@@ -35,6 +35,11 @@ THREE_DAY_GAIN_LIMIT = 20
 MIN_MARKET_CAP = 30
 MIN_FLOAT_CAP = 35
 MAX_MARKET_CAP = 5000
+HOT_THREE_DAY_GAIN_LIMIT = 25
+HOT_MONTH_GAIN_LIMIT = 28
+HOT_PERCENTILE_LIMIT = 88
+HOT_MIN_MARKET_CAP = 20
+HOT_MIN_FLOAT_CAP = 20
 MIN_PRICE = 5.0
 MIN_TURNOVER = 0.5
 lock = Lock()
@@ -424,8 +429,14 @@ def apply_selection(row, day):
                                 and (row.get("macd_contraction") or 0) >= 50 - 1e-10)
     row["shadow_excluded"] = bool(row["patterns"] and high_upper_shadow(row))
     row["vol_shadow_excluded"] = bool(row["patterns"] and heavy_vol_shadow(row))
-    row["surge3_excluded"] = bool(row["patterns"] and (row.get("ret3") or 0) >= THREE_DAY_GAIN_LIMIT - 1e-10)
-    row["month_excluded"] = bool(row["patterns"] and row.get("gain20", 0) >= MONTH_GAIN_LIMIT - 1e-10)
+    hot_sec = bool(row.get("hot_sector"))
+    ret3_lim = HOT_THREE_DAY_GAIN_LIMIT if hot_sec else THREE_DAY_GAIN_LIMIT
+    month_lim = HOT_MONTH_GAIN_LIMIT if hot_sec else MONTH_GAIN_LIMIT
+    pct_lim = HOT_PERCENTILE_LIMIT if hot_sec else 80
+    min_cap = HOT_MIN_MARKET_CAP if hot_sec else MIN_MARKET_CAP
+    min_fcap = HOT_MIN_FLOAT_CAP if hot_sec else MIN_FLOAT_CAP
+    row["surge3_excluded"] = bool(row["patterns"] and (row.get("ret3") or 0) >= ret3_lim - 1e-10)
+    row["month_excluded"] = bool(row["patterns"] and row.get("gain20", 0) >= month_lim - 1e-10)
     low_digest = is_low_position(row) and (LOW_TEST_DIGEST in row["patterns"] or BOTTOM_VOL_FLAT in row["patterns"])
     row["overhead_excluded"] = bool(row["patterns"] and not low_digest and row.get("overhead_zone")
                                     and (row.get("volume_ratio") or 0) >= 3)
@@ -433,12 +444,12 @@ def apply_selection(row, day):
     row["double_top_excluded"] = bool(row["patterns"] and not low_digest and row.get("double_top"))
     row["extended_excluded"] = bool(row["patterns"] and row.get("gain60", 0) >= 50 - 1e-10
                                     and row["price"] >= .90 * row["high60"])
-    row["percentile_excluded"] = bool(row["patterns"] and row.get("percentile", 0) >= 80)
-    row["chip_excluded"] = bool(row["patterns"] and row.get("chip_risk"))
+    row["percentile_excluded"] = bool(row["patterns"] and row.get("percentile", 0) >= pct_lim)
+    row["chip_excluded"] = False
     row["float_cap_excluded"] = bool(row["patterns"] and row.get("float_cap") is not None
-                                     and row["float_cap"] < MIN_FLOAT_CAP - 1e-10)
+                                     and row["float_cap"] < min_fcap - 1e-10)
     row["cap_excluded"] = bool(row["patterns"] and row.get("cap") is not None
-                               and (row["cap"] < MIN_MARKET_CAP - 1e-10
+                               and (row["cap"] < min_cap - 1e-10
                                     or row["cap"] >= MAX_MARKET_CAP - 1e-10))
     row["price_excluded"] = bool(row["patterns"] and row.get("price") is not None
                                  and row["price"] < MIN_PRICE - 1e-10)
@@ -975,12 +986,9 @@ def refresh():
 
 
 def refresh_due(report, now):
-    if now.weekday() >= 5 or now.strftime("%H:%M") < "09:30":
+    if now.weekday() >= 5 or now.strftime("%H:%M") < "14:00":
         return False
-    hour = min(15, now.hour - int(now.minute < 30))
-    if hour == 12:
-        hour = 11
-    slot = now.strftime("%Y-%m-%d") + f" {hour:02d}:30"
+    slot = now.strftime("%Y-%m-%d") + " 14:00"
     return max(report.get("updated") or "", report.get("restored_at") or "") < slot
 
 
@@ -1170,10 +1178,19 @@ def snapshot(force=False):
         except Exception:
             pass
     report.pop("rows2", None)
+    profiles = load_profiles()
+    if report.get("selected"):
+        try:
+            import sector_screen
+            hot_ctx = sector_screen.load_hot_sector_context(report.get("day", ""))
+            for r in report["selected"]:
+                if r.get("hot_sector") is None:
+                    sector_screen.tag_hot_sector(r, hot_ctx, profiles)
+        except Exception:
+            pass
     for row in report.get("selected", []):
         row["periods"] = [n for n in row.get("periods", []) if n in (1, 3)]
     codes = dict.fromkeys(r["code"] for key in ("rows", "rows3", "buy1", "buy3", "selected") for r in report.get(key, []))
-    profiles = load_profiles()
     report["profiles"] = {c: profiles[c] for c in codes if c in profiles}
     if not profile_lock.locked() and time.time() - profile_attempt > 60:
         pending = [c for c in codes if time.time() - profiles.get(c, {}).get("fetched", 0) > 7 * 86400]

@@ -241,9 +241,9 @@ def low_test_digest(df, o, c, h, l, v):
     if percentile > 35.0 + 1e-10 or gain20 > 10.0 + 1e-10 or gain60 > 15.0 + 1e-10:
         return False
 
-    # 2. Heavy / huge volume (>= 2.0x prior 5-day average) absorbing overhead supply
+    # 2. Volume >= 1.0x prior 5-day average absorbing overhead supply
     prior5_v = float(v[-6:-1].mean())
-    if prior5_v <= 0 or float(v[-1]) < 2.0 * prior5_v - 1e-10:
+    if prior5_v <= 0 or float(v[-1]) < 1.0 * prior5_v - 1e-10:
         return False
 
     prev_c = float(c[-2])

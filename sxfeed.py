@@ -14,68 +14,38 @@ _DIRECT = requests.Session()
 _DIRECT.trust_env = False
 
 
-_relay_disabled_until=0.
-
-
 def available():
-    path=ROOT/'.sxdata-token'
-    return market_mcp.configured() or (path.exists() and path.stat().st_size>0)
+    return market_mcp.configured()
 
 
 def api(name, **params):
-    """Read from official MCP first, retaining the original relay as fallback."""
-    if market_mcp.configured():
-        endpoint=name
-        args=dict(params)
-        if name=='stk_mins' and str(params.get('ts_code','')).startswith(('5','15','16','18')):
-            endpoint='etf_mins'
-        if name in ('stk_mins','etf_mins'):
-            for key,hour in [('start_date','09:00:00'),('end_date','15:00:00')]:
-                val=str(args.get(key,''))
-                if len(val)==8 and val.isdigit():
-                    args[key]=f'{val[:4]}-{val[4:6]}-{val[6:]} {hour}'
-        try:
-            data=pd.DataFrame(market_mcp.query(endpoint,**args))
+    """Read directly from official Tushare MCP."""
+    if not market_mcp.configured():
+        raise RuntimeError(name + ' unavailable')
+    endpoint=name
+    args=dict(params)
+    if name=='stk_mins' and str(params.get('ts_code','')).startswith(('5','15','16','18')):
+        endpoint='etf_mins'
+    if name in ('stk_mins','etf_mins'):
+        for key,hour in [('start_date','09:00:00'),('end_date','15:00:00')]:
+            val=str(args.get(key,''))
+            if len(val)==8 and val.isdigit():
+                args[key]=f'{val[:4]}-{val[4:6]}-{val[6:]} {hour}'
+    try:
+        data=pd.DataFrame(market_mcp.query(endpoint,**args))
+        if not data.empty:
+            if 'trade_date' in data and params.get('trade_date'):
+                if not data.trade_date.astype(str).eq(str(params['trade_date'])).all():
+                    raise ValueError('Unexpected session')
+            if 'ts_code' in data and params.get('ts_code'):
+                allowed=str(params['ts_code']).split(',')
+                data=data[data.ts_code.isin(allowed)]
             if not data.empty:
-                if 'trade_date' in data and params.get('trade_date'):
-                    if not data.trade_date.astype(str).eq(str(params['trade_date'])).all():
-                        raise ValueError('Unexpected session')
-                if 'ts_code' in data and params.get('ts_code'):
-                    allowed=str(params['ts_code']).split(',')
-                    data=data[data.ts_code.isin(allowed)]
-                if not data.empty:
-                    data.attrs['provider']='Tushare MCP'
-                    return data
-        except (RuntimeError,ValueError,KeyError,TypeError):
-            pass
-    if not (ROOT/'.sxdata-token').exists() or time.monotonic()<_relay_disabled_until:
-        raise RuntimeError(name+' unavailable')
-    return _relay_api(name,**params)
-
-
-def _relay_api(name, **params):
-    global _relay_disabled_until
-    token = (ROOT / ".sxdata-token").read_text(encoding="utf-8-sig").strip()
-    for attempt in range(3):
-        try:
-            r = _DIRECT.post("https://tus.sxdata.top/tu_share/", timeout=(5, 14),
-                             allow_redirects=False, json=dict(api_name=name, token=token,
-                                                            params=params, fields=""))
-            r.raise_for_status()
-            result = r.json()
-            if result["code"] == -1 and "token" in str(result.get("msg","")).lower():
-                _relay_disabled_until=time.monotonic()+1800
-                raise RuntimeError(name+" unavailable")
-            if result["code"] != 0:
-                raise ValueError(str(result["code"]))
-            data = result["data"]
-            df=pd.DataFrame(data["items"], columns=data["fields"])
-            df.attrs['provider']='SXData'
-            return df
-        except (requests.RequestException, ValueError, KeyError, TypeError):
-            if attempt == 2:
-                raise RuntimeError(name + " unavailable") from None
-            time.sleep(2 ** attempt)
+                data.attrs['provider']='Tushare MCP'
+                return data
+    except (RuntimeError,ValueError,KeyError,TypeError):
+        pass
+    raise RuntimeError(name+' unavailable')
 
 
 def history(day,codes=None):

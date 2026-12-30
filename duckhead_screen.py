@@ -568,7 +568,14 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
     if not all_to_check and not existing_pool:
         return [], 0, 0
 
-    # 0. Load chip distribution (cyq_perf) for chip_clear & chip_excluded
+    # 0. Load hot sectors context + chip distribution (cyq_perf) for hot_sector relaxation & chip_clear
+    hot_ctx = {}
+    profiles_cache = load_profiles()
+    try:
+        import sector_screen
+        hot_ctx = sector_screen.load_hot_sector_context(day_str)
+    except Exception:
+        hot_ctx = {}
     cyq_map, cyq_day = {}, ""
     try:
         cyq_map, cyq_day = ts_funds.fetch_cyq_perf(day_str)
@@ -599,6 +606,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             row["market"] = "HK" if _is_hk(code) else "A"
         if code in turnovers:
             row["turnover"] = turnovers[code]
+        if hot_ctx and not _is_hk(code):
+            sector_screen.tag_hot_sector(row, hot_ctx, profiles_cache)
         if not _is_hk(code):
             ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
         apply_selection(row, row.get("date") or day_str)
@@ -621,6 +630,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             row["cap"] = info.get("cap")
             row["float_cap"] = info.get("float_cap")
             row["market"] = "HK" if _is_hk(code) else "A"
+        if hot_ctx and not _is_hk(code):
+            sector_screen.tag_hot_sector(row, hot_ctx, profiles_cache)
         if not _is_hk(code):
             ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
         watch_kept.append(row)
@@ -1071,6 +1082,15 @@ def snapshot(force=False):
         patch_live_kline60(report["rows"])
     codes = dict.fromkeys(r["code"] for r in report.get("rows", []) if not _is_hk(r["code"]))
     profiles = load_profiles()
+    if report.get("rows"):
+        try:
+            import sector_screen
+            hot_ctx = sector_screen.load_hot_sector_context(report.get("day", ""))
+            for r in report["rows"]:
+                if r.get("hot_sector") is None and not _is_hk(r.get("code")):
+                    sector_screen.tag_hot_sector(r, hot_ctx, profiles)
+        except Exception:
+            pass
     report["profiles"] = {c: profiles[c] for c in codes if c in profiles}
     if not profile_lock.locked() and time.time() - profile_attempt > 60:
         pending = [c for c in codes if time.time() - profiles.get(c, {}).get("fetched", 0) > 7 * 86400]

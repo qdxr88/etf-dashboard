@@ -1,4 +1,4 @@
-"""5-day forward performance tracker for 钱+体态选妃 (stocks) and 纯体态选妃 (duckhead)."""
+"""5-day forward performance tracker for Tushare因子 (stocks) and 我的因子 (duckhead)."""
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,13 +15,14 @@ from etf_analysis import CHINA_TIME, tencent_daily
 ROOT = Path(__file__).resolve().parent
 CACHE_ROOT = ROOT / ".sx-cache"
 ARCHIVE_ROOT = CACHE_ROOT / "backtest"
-STOCKS_REPORT = CACHE_ROOT / "stocks" / "screen.json"
+STOCKS_REPORT = CACHE_ROOT / "tushare_factors" / "report.json"
+LEGACY_STOCKS_REPORT = CACHE_ROOT / "stocks" / "screen.json"
 DUCKHEAD_REPORT = CACHE_ROOT / "duckhead" / "report.json"
 PRICE_CACHE = ARCHIVE_ROOT / "prices.json"
 
 SOURCES = (
-    ("stocks", "钱+体态选妃"),
-    ("duckhead", "纯体态选妃"),
+    ("stocks", "Tushare因子"),
+    ("duckhead", "我的因子"),
 )
 TRACK_DAYS = 5
 COMPARE_HISTORY_DAYS = 15
@@ -137,7 +138,8 @@ def archive_selection(source: str, report: dict):
 def sync_latest_reports():
     """Ensure current live reports for both screeners are archived without mutating past history."""
     today_iso = datetime.now(CHINA_TIME).date().isoformat()
-    for source, report_path in (("stocks", STOCKS_REPORT), ("duckhead", DUCKHEAD_REPORT)):
+    stocks_path = STOCKS_REPORT if STOCKS_REPORT.exists() else LEGACY_STOCKS_REPORT
+    for source, report_path in (("stocks", stocks_path), ("duckhead", DUCKHEAD_REPORT)):
         report = _load_json(report_path, {})
         day = str(report.get("day") or "").strip()
         if len(day) != 10:
@@ -590,7 +592,7 @@ def _needs_auto_refresh(cache: dict) -> bool:
     # Auto-refresh if cache is empty and we have archived days, or if a newer trading day closed.
     if not latest_day:
         return any(list_archives(src) for src, _ in SOURCES)
-    if now.weekday() < 5 and now.strftime("%H:%M") >= "15:10" and latest_day < today_iso:
+    if now.weekday() < 5 and now.strftime("%H:%M") >= "17:00" and latest_day < today_iso:
         return True
     return False
 
@@ -607,8 +609,8 @@ def snapshot(force: bool = False) -> dict:
     preview = _load_json(ARCHIVE_ROOT / 'preview.json', {})
     if preview:
         preview['base'] = previous_weekday(date.fromisoformat(preview['day'])).isoformat()
-    stocks_eval = _evaluate_source("stocks", "钱+体态选妃", bars, preview)
-    duck_eval = _evaluate_source("duckhead", "纯体态选妃", bars, preview)
+    stocks_eval = _evaluate_source("stocks", "Tushare因子", bars, preview)
+    duck_eval = _evaluate_source("duckhead", "我的因子", bars, preview)
     compare_days = sorted(set(stocks_eval["days"]) | set(duck_eval["days"]), reverse=True)[:COMPARE_HISTORY_DAYS]
     return {
         "preview_day": preview.get('day'),

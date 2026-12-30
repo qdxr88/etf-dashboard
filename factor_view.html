@@ -1,0 +1,401 @@
+<div id="stocks-view" hidden>
+<style>
+#stocks-view header{align-items:center}
+#stocks-view h1{font-size:clamp(28px,4vw,42px)}
+#stocks-view header p{margin-top:8px}
+#fac-refresh{background:var(--accent);color:var(--bg);font-weight:600;border:0;padding:9px 16px;border-radius:8px;cursor:pointer}
+#fac-refresh:disabled{opacity:.6;cursor:wait}
+#fac-meta{margin:12px 0;color:var(--muted);font-size:13px}
+#fac-progress-wrap{margin:0 0 14px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+#fac-progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13px;margin-bottom:8px}
+#fac-progress-head b{color:var(--accent);font-variant-numeric:tabular-nums}
+#fac-progress-track{height:9px;border-radius:999px;background:#10202a;overflow:hidden;border:1px solid #29414e}
+#fac-progress-fill{height:100%;width:0%;background:linear-gradient(90deg,#3dd9c0,#73aaff);border-radius:999px;transition:width .35s ease}
+#stocks-view .toolbar{gap:8px;flex-wrap:wrap}
+#fac-badge{background:var(--accent);color:var(--bg);font-weight:600;padding:7px 14px;border-radius:7px;font-size:14px}
+#fac-search{width:210px;max-width:100%}
+#fac-total{margin-left:auto}
+#fac-export-tools{display:inline-flex;flex:none;align-items:stretch}
+#fac-export-tools select{border-radius:7px 0 0 7px;border-color:#36776e;padding-right:4px}
+#fac-export{border-radius:0 7px 7px 0;background:#123232;border-color:#36776e;color:var(--accent);font-weight:600}
+#fac-export:hover:not(:disabled){background:#1b4947}
+#fac-export:disabled{opacity:.5;cursor:default}
+#stocks-view .table-wrap{max-height:68vh;overflow:auto}
+#stocks-view table{width:100%;min-width:1080px;font-size:13.5px}
+#stocks-view :is(td,th){padding:9px 10px;white-space:nowrap}
+#stocks-view td{font-variant-numeric:tabular-nums}
+#stocks-view th button{white-space:normal;text-align:left}
+#stocks-view th:not([aria-sort]) button::after{content:" ⇅";color:var(--muted)}
+#stocks-view tbody tr:hover td{background:#182e39}
+#stocks-view a.fac-link{color:var(--text);text-decoration:none;border-bottom:1px dashed #73dfc955}
+#stocks-view a.fac-link:hover{color:var(--accent);border-bottom-color:var(--accent)}
+#stocks-view .fac-kbtn{padding:2px 8px;border-radius:6px;border:1px solid #36776e;background:#123232;color:var(--accent);font-size:11.5px;font-weight:600;cursor:help;margin-left:6px}
+#stocks-view .fac-kbtn:hover{background:#1b4947}
+#stocks-view .fac-tags{white-space:normal;min-width:11em;max-width:22em;line-height:1.65}
+#stocks-view .fac-tag{display:inline-block;padding:1px 7px;margin:1px 4px 1px 0;border-radius:999px;font-size:11.5px;border:1px solid #355866;background:#152a34;color:var(--accent)}
+#stocks-view .fac-score{font-weight:700;color:var(--accent)}
+#stocks-view .fac-pos{color:var(--up);font-weight:600}
+#stocks-view .fac-neg{color:var(--down);font-weight:600}
+#stocks-view .fac-low{color:#81dfad;font-weight:600}
+#stocks-view .fac-high{color:#ff9694;font-weight:600}
+#stocks-view .fac-sub{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+#fac-kline-tip{position:fixed;z-index:45;pointer-events:none;width:660px;max-width:calc(100vw - 20px);padding:12px 14px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12px}
+#fac-kline-tip .kt-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+#fac-kline-tip .kt-head b{color:var(--accent);font-size:14px}
+#fac-kline-tip .kt-head span{color:var(--muted)}
+#fac-kline-tip svg{display:block;width:100%;height:auto}
+#fac-kline-tip .kt-foot{display:flex;justify-content:space-between;color:var(--muted);margin-top:4px;font-size:11px;gap:8px;flex-wrap:wrap}
+</style>
+
+<header>
+  <div>
+    <h1>Tushare因子</h1>
+    <p>完全基于 Tushare 预计算专业因子（<code>stk_factor_pro</code> + <code>moneyflow</code> + 2 年估值分位）· 每日 15:30 自动更新 · 悬停股票可看近 180 日 K 线</p>
+  </div>
+  <button type="button" id="fac-refresh">↻ 刷新 Tushare 因子</button>
+</header>
+<p id="fac-meta" role="status">正在加载 Tushare 因子筛选结果…</p>
+<div id="fac-progress-wrap" hidden>
+  <div id="fac-progress-head"><span id="fac-progress-text">正在拉取 Tushare 因子…</span><b id="fac-progress-pct">0%</b></div>
+  <div id="fac-progress-track"><div id="fac-progress-fill"></div></div>
+</div>
+
+<div class="sheet">
+  <div class="toolbar">
+    <span id="fac-badge">入选 0</span>
+    <select id="fac-combo-filter" aria-label="按因子组合筛选">
+      <option value="">全部因子组合</option>
+      <option value="__multi__">★ 多因子共振（≥2 项）</option>
+      <option value="布林收口变盘">布林收口变盘</option>
+      <option value="超卖九转拐头">超卖九转拐头</option>
+      <option value="MACD低位金叉">MACD低位金叉</option>
+      <option value="低估值资金共振">低估值资金共振</option>
+      <option value="多头趋势加速">多头趋势加速</option>
+      <option value="低分位逆向布局">低分位逆向布局</option>
+    </select>
+    <select id="fac-flow-filter" aria-label="按资金流筛选">
+      <option value="">全部资金流</option>
+      <option value="both">1日 + 3日双净流入</option>
+      <option value="f1">1日资金净流入</option>
+      <option value="f3">3日资金净流入</option>
+    </select>
+    <select id="fac-val-filter" aria-label="按估值历史分位筛选">
+      <option value="">全部估值分位</option>
+      <option value="pe30">PE 低分位 (≤30%)</option>
+      <option value="ps30">PS 低分位 (≤30%)</option>
+      <option value="pb30">PB 低分位 (≤30%)</option>
+    </select>
+    <input id="fac-search" type="search" placeholder="搜索代码、名称、行业或因子">
+    <span class="muted" id="fac-total" aria-live="polite"></span>
+    <div id="fac-export-tools" title="按当前筛选导出六位股票代码，每行一个">
+      <select id="fac-format" aria-label="导出格式"><option value="csv">CSV</option><option value="txt">TXT</option></select>
+      <button type="button" id="fac-export" disabled>导出自选股</button>
+    </div>
+  </div>
+
+  <div class="table-wrap" tabindex="0" aria-label="Tushare 因子筛选结果">
+    <table>
+      <thead><tr id="fac-head"></tr></thead>
+      <tbody id="fac-body"></tbody>
+    </table>
+    <p id="fac-empty" class="muted" hidden style="padding:26px;text-align:center"></p>
+  </div>
+</div>
+
+<div id="fac-kline-tip" role="tooltip" hidden></div>
+
+<details style="margin-top:14px">
+  <summary>Tushare 因子组合说明与更新机制</summary>
+  <p><b>完全独立于自定义 K 线体态策略</b>　本页直接读取 Tushare <code>stk_factor_pro</code> 预计算专业因子、<code>moneyflow</code>（1 日/3 日主力资金净流入）与 <code>daily_basic</code>（近 2 年 PE_TTM / PS_TTM / PB 历史分位），工作日 <b>15:30</b> 自动刷新一次（并自动归档至「选妃回测」页追踪 T+1~T+5 表现）。</p>
+  <p><b>6 大因子组合（可全看或单独筛选）</b>：① <b>布林收口变盘</b>（BOLL 带宽 ≤ 12% + 站上中轨 + MACD 红柱 + 温和放量）；② <b>超卖九转拐头</b>（连跌 ≥ 5 天 / RSI6 &lt; 28 / KDJ-J &lt; 10 + 乖离率/CCI 极值 + 止跌企稳）；③ <b>MACD低位金叉</b>（DIF &gt; DEA 贴近零轴 + 站上 MA20 + KDJ 未超买）；④ <b>低估值资金共振</b>（0 &lt; PE ≤ 35、0 &lt; PB ≤ 3.5 + 1日与3日双净流入 + RSI12 健康区间）；⑤ <b>多头趋势加速</b>（MA5 &gt; MA20 &gt; MA60 + MACD 红柱 + 资金净流入）；⑥ <b>低分位逆向布局</b>（PE/PS/PB 任一处于近 2 年 ≤ 25% 低分位 + 3日净流入 ≥ 0.3 亿）。</p>
+  <p><b>基础安全底线</b>　自动排除 ST/退市、股价 &lt; 5 元、换手 &lt; 0.5%、总市值 &lt; 30 亿或 ≥ 5000 亿、流通市值 &lt; 35 亿及重大利空（减持 ±30 天 ≥ 0.5%、解禁 ±30 天、立案/处罚/高质押）标的。</p>
+</details>
+
+<script>
+(() => {
+  const panel = document.getElementById('stocks-view');
+  if (!panel) return;
+  const find = sel => panel.querySelector(sel);
+  const refreshBtn = find('#fac-refresh'), meta = find('#fac-meta');
+  const progWrap = find('#fac-progress-wrap'), progText = find('#fac-progress-text');
+  const progPct = find('#fac-progress-pct'), progFill = find('#fac-progress-fill');
+  const badge = find('#fac-badge'), comboFilter = find('#fac-combo-filter');
+  const flowFilter = find('#fac-flow-filter'), valFilter = find('#fac-val-filter');
+  const search = find('#fac-search'), totalEl = find('#fac-total');
+  const exportBtn = find('#fac-export'), exportFmt = find('#fac-format');
+  const theadRow = find('#fac-head'), tbody = find('#fac-body'), emptyEl = find('#fac-empty');
+  const klineTip = find('#fac-kline-tip');
+
+  const klineCache = new Map();
+  let activeKlineCode = '';
+  let data = {}, rows = [], sortKey = 'factor_score', direction = -1, timer = null, loading = false, exportCodes = [];
+
+  const columns = [
+    ['name', '股票'],
+    ['industry', '行业'],
+    ['factor_score', '因子评分'],
+    ['patterns', '命中因子组合'],
+    ['price', '现价 / 涨跌'],
+    ['flow1', '1日资金流入(亿)'],
+    ['flow3', '3日资金流入(亿)'],
+    ['pe_pct', '市盈率 / 2年分位'],
+    ['ps_pct', '市销率 / 2年分位'],
+    ['pb_pct', '市净率 / 2年分位'],
+    ['rsi6', '技术因子(RSI6/J/带宽/量比)']
+  ];
+
+  const headers = columns.map(([key, label]) => {
+    const th = document.createElement('th'), btn = document.createElement('button');
+    btn.textContent = label;
+    btn.onclick = () => {
+      direction = sortKey === key ? -direction : ['name', 'industry', 'pe_pct', 'ps_pct', 'pb_pct', 'rsi6'].includes(key) ? 1 : -1;
+      sortKey = key;
+      render(true);
+    };
+    th.append(btn);
+    theadRow.append(th);
+    return th;
+  });
+
+  exportBtn.onclick = () => {
+    if (!exportCodes.length) return;
+    const fmt = exportFmt.value;
+    const tag = comboFilter.value ? '_' + comboFilter.value.replace(/__/g, '') : '';
+    const file = new Blob([exportCodes.join('\r\n') + '\r\n'], {
+      type: fmt === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8'
+    });
+    const link = document.createElement('a');
+    link.download = 'Tushare因子_' + (data.day || 'latest') + tag + '_' + exportCodes.length + '只.' + fmt;
+    link.href = URL.createObjectURL(file);
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+
+  function renderKlineSvg(bars) {
+    const W = 632, H = 216, pL = 46, pR = 8, pT = 10, kH = 132, vTop = 150, vH = 44;
+    const highs = bars.map(b => b[3]), lows = bars.map(b => b[4]);
+    let hi = Math.max(...highs), lo = Math.min(...lows);
+    if (hi <= lo) { hi += 1; lo = Math.max(0, lo - 1); }
+    const pad = (hi - lo) * 0.06;
+    hi += pad; lo -= pad;
+    const maxV = Math.max(...bars.map(b => b[5] || 0), 1);
+    const step = (W - pL - pR) / Math.max(bars.length, 1);
+    const bw = Math.max(1.5, Math.min(7.5, step * 0.68));
+    const yP = v => pT + (hi - v) / (hi - lo) * kH;
+    let grid = '';
+    for (let i = 0; i <= 2; i++) {
+      const val = hi - (hi - lo) * i / 2, y = yP(val);
+      grid += `<line x1="${pL}" y1="${y.toFixed(1)}" x2="${W - pR}" y2="${y.toFixed(1)}" stroke="#29424f" stroke-dasharray="2,3"/>`;
+      grid += `<text x="${pL - 4}" y="${(y + 3).toFixed(1)}" fill="#8fa7b3" font-size="10" text-anchor="end">${val.toFixed(2)}</text>`;
+    }
+    let candles = '', vols = '';
+    bars.forEach((b, i) => {
+      const x = pL + step * i + step / 2, up = b[2] >= b[1], col = up ? '#ff6b6b' : '#3dd9c0';
+      const yH = yP(b[3]), yL = yP(b[4]), yO = yP(b[1]), yC = yP(b[2]);
+      const top = Math.min(yO, yC), h = Math.max(1.2, Math.abs(yO - yC));
+      candles += `<line x1="${x.toFixed(1)}" y1="${yH.toFixed(1)}" x2="${x.toFixed(1)}" y2="${yL.toFixed(1)}" stroke="${col}" stroke-width="1"/>`;
+      candles += `<rect x="${(x - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${up ? '#112029' : col}" stroke="${col}" stroke-width="1"/>`;
+      const vh = ((b[5] || 0) / maxV) * vH;
+      vols += `<rect x="${(x - bw / 2).toFixed(1)}" y="${(vTop + vH - vh).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, vh).toFixed(1)}" fill="${col}" opacity="0.65"/>`;
+    });
+    const d0 = String(bars[0][0]).slice(5), dMid = String(bars[Math.floor(bars.length / 2)][0]).slice(5), d1 = String(bars[bars.length - 1][0]).slice(5);
+    const dates = `<text x="${pL}" y="${H - 4}" fill="#8fa7b3" font-size="10">${d0}</text>` +
+      `<text x="${(pL + W - pR) / 2}" y="${H - 4}" fill="#8fa7b3" font-size="10" text-anchor="middle">${dMid}</text>` +
+      `<text x="${W - pR}" y="${H - 4}" fill="#8fa7b3" font-size="10" text-anchor="end">${d1}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${grid}${candles}${vols}${dates}</svg>`;
+  }
+
+  function posTip(x, y) {
+    const w = klineTip.offsetWidth || 660, h = klineTip.offsetHeight || 272;
+    const left = Math.max(10, Math.min(window.innerWidth - w - 10, x + 16));
+    const top = y + h + 18 > window.innerHeight ? Math.max(10, y - h - 14) : y + 16;
+    klineTip.style.left = left + 'px';
+    klineTip.style.top = top + 'px';
+  }
+  const hideTip = () => { klineTip.hidden = true; activeKlineCode = ''; };
+  window.addEventListener('scroll', hideTip, true);
+  window.addEventListener('resize', hideTip);
+  window.addEventListener('hashchange', hideTip);
+
+  function showKline(r, x, y) {
+    activeKlineCode = r.code;
+    const draw = bars => {
+      if (!bars?.length) {
+        klineTip.innerHTML = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>暂无 180 日 K 线缓存</span></div>`;
+        return;
+      }
+      const valTxt = `PE分位 ${r.pe_pct != null ? r.pe_pct.toFixed(1) + '%' : '—'} · PS分位 ${r.ps_pct != null ? r.ps_pct.toFixed(1) + '%' : '—'} · PB分位 ${r.pb_pct != null ? r.pb_pct.toFixed(1) + '%' : '—'}`;
+      klineTip.innerHTML = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>${r.industry || ''} · 近 ${bars.length} 日 K 线</span></div>` +
+        renderKlineSvg(bars) +
+        `<div class="kt-foot"><span>${(r.patterns || []).join(' · ')}</span><span>${valTxt}</span></div>`;
+    };
+    if (klineCache.has(r.code)) {
+      draw(klineCache.get(r.code));
+      klineTip.hidden = false;
+      posTip(x, y);
+      return;
+    }
+    klineTip.innerHTML = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>正在加载 180 日 K 线…</span></div>`;
+    klineTip.hidden = false;
+    posTip(x, y);
+    fetch('/stock-kline/' + encodeURIComponent(r.code), { cache: 'no-store' })
+      .then(res => res.json())
+      .then(p => {
+        const bars = p?.kline || [];
+        klineCache.set(r.code, bars);
+        if (activeKlineCode === r.code && !klineTip.hidden) { draw(bars); posTip(x, y); }
+      })
+      .catch(() => {
+        if (activeKlineCode === r.code && !klineTip.hidden) {
+          klineTip.innerHTML = `<div class="kt-head"><b>${r.name} (${r.code})</b><span>K 线加载失败</span></div>`;
+        }
+      });
+  }
+
+  const fmtFlow = v => {
+    if (v == null) return '<span class="muted">—</span>';
+    const cls = v > 0 ? 'fac-pos' : v < 0 ? 'fac-neg' : 'muted';
+    return `<span class="${cls}">${v > 0 ? '+' : ''}${v.toFixed(2)}</span>`;
+  };
+  const fmtValPct = (val, pct) => {
+    const vTxt = val != null ? val.toFixed(1) : '—';
+    if (pct == null) return `${vTxt}<span class="fac-sub">分位 —</span>`;
+    const cls = pct <= 30 ? 'fac-low' : pct >= 80 ? 'fac-high' : '';
+    return `<span class="${cls}">${pct.toFixed(1)}%</span><span class="fac-sub">当前 ${vTxt}</span>`;
+  };
+
+  function render(resetScroll = true) {
+    headers.forEach((th, i) => {
+      if (columns[i][0] === sortKey) th.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+      else th.removeAttribute('aria-sort');
+    });
+    const q = search.value.trim().toLowerCase();
+    const cVal = comboFilter.value, fVal = flowFilter.value, vVal = valFilter.value;
+    const filtered = rows.filter(r => {
+      const pats = r.patterns || [];
+      if (cVal === '__multi__' && pats.length < 2) return false;
+      if (cVal && cVal !== '__multi__' && !pats.includes(cVal)) return false;
+      if (fVal === 'both' && !((r.flow1 || 0) > 0 && (r.flow3 || 0) > 0)) return false;
+      if (fVal === 'f1' && !((r.flow1 || 0) > 0)) return false;
+      if (fVal === 'f3' && !((r.flow3 || 0) > 0)) return false;
+      if (vVal === 'pe30' && !(r.pe_pct != null && r.pe_pct <= 30)) return false;
+      if (vVal === 'ps30' && !(r.ps_pct != null && r.ps_pct <= 30)) return false;
+      if (vVal === 'pb30' && !(r.pb_pct != null && r.pb_pct <= 30)) return false;
+      if (q && ![r.code, r.name, r.industry, ...pats].join(' ').toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      if (sortKey === 'patterns') {
+        return direction * ((a.patterns || []).length - (b.patterns || []).length)
+          || ((b.factor_score || 0) - (a.factor_score || 0));
+      }
+      const x = a[sortKey], y = b[sortKey];
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return direction * (typeof x === 'string' ? x.localeCompare(y, 'zh-CN') : x - y) || a.code.localeCompare(b.code);
+    });
+
+    exportCodes = [...new Set(filtered.map(r => r.code).filter(c => /^\d{6}$/.test(c)))];
+    exportBtn.disabled = !exportCodes.length;
+    totalEl.textContent = `显示 ${filtered.length} / ${rows.length} 只`;
+    emptyEl.hidden = filtered.length > 0 || !data.day;
+    emptyEl.textContent = rows.length ? '没有符合当前筛选条件的标的' : '暂无因子筛选数据，点击右上角「刷新 Tushare 因子」运行。';
+
+    tbody.replaceChildren(...filtered.map(r => {
+      const tr = document.createElement('tr');
+      const url = `https://finance.baidu.com/stock/ab-${r.code}`;
+      const chgCls = (r.ret1 || 0) > 0 ? 'fac-pos' : (r.ret1 || 0) < 0 ? 'fac-neg' : 'muted';
+      const chgTxt = r.ret1 != null ? (r.ret1 > 0 ? '+' : '') + r.ret1.toFixed(2) + '%' : '—';
+      const tagsHtml = (r.patterns || []).map(p => `<span class="fac-tag">${p}</span>`).join('');
+      const techTxt = `RSI ${r.rsi6 != null ? r.rsi6.toFixed(0) : '—'} · J ${r.kdj_j != null ? r.kdj_j.toFixed(0) : '—'}`;
+      const techSub = `带宽 ${r.boll_width != null ? r.boll_width.toFixed(1) + '%' : '—'} · 量比 ${r.volume_ratio != null ? r.volume_ratio.toFixed(2) : '—'}`;
+      tr.innerHTML = `
+        <td><strong><a class="fac-link" href="${url}" target="_blank" rel="noopener">${r.name}</a></strong><button type="button" class="fac-kbtn">180日K线</button><span class="fac-sub">${r.code} · 市值 ${r.cap != null ? r.cap.toFixed(0) + '亿' : '—'}</span></td>
+        <td>${r.industry || '—'}</td>
+        <td class="fac-score">${r.factor_score != null ? r.factor_score.toFixed(1) : '—'}</td>
+        <td class="fac-tags">${tagsHtml || '—'}</td>
+        <td>${r.price != null ? r.price.toFixed(2) : '—'}<span class="fac-sub ${chgCls}">${chgTxt}</span></td>
+        <td>${fmtFlow(r.flow1)}</td>
+        <td>${fmtFlow(r.flow3)}</td>
+        <td>${fmtValPct(r.pe, r.pe_pct)}</td>
+        <td>${fmtValPct(r.ps, r.ps_pct)}</td>
+        <td>${fmtValPct(r.pb, r.pb_pct)}</td>
+        <td>${techTxt}<span class="fac-sub">${techSub}</span></td>`;
+      const kbtn = tr.querySelector('.fac-kbtn');
+      const nameTd = tr.cells[0];
+      const onEnter = e => showKline(r, e.clientX, e.clientY);
+      const onMove = e => { if (!klineTip.hidden) posTip(e.clientX, e.clientY); };
+      kbtn.onpointerenter = onEnter;
+      kbtn.onpointermove = onMove;
+      kbtn.onpointerleave = kbtn.onblur = hideTip;
+      kbtn.onfocus = () => { const box = kbtn.getBoundingClientRect(); showKline(r, box.right, box.top); };
+      nameTd.onpointerenter = onEnter;
+      nameTd.onpointermove = onMove;
+      nameTd.onpointerleave = hideTip;
+      return tr;
+    }));
+    if (resetScroll) find('.table-wrap').scrollTop = 0;
+  }
+
+  comboFilter.onchange = () => render(true);
+  flowFilter.onchange = () => render(true);
+  valFilter.onchange = () => render(true);
+  search.oninput = () => render(true);
+
+  async function load(force = false) {
+    clearTimeout(timer);
+    if (location.hash !== '#stocks' || loading) return;
+    if (location.protocol === 'file:') {
+      meta.innerHTML = '请启动看板，打开 <a href="http://127.0.0.1:18751/#stocks">本地 Tushare 因子页</a>。';
+      return;
+    }
+    loading = true;
+    refreshBtn.disabled = true;
+    if (force) {
+      progWrap.hidden = false;
+      progText.textContent = '正在拉取 Tushare 全市场专业因子…';
+      progPct.textContent = '5%';
+      progFill.style.width = '5%';
+    }
+    let delay = 60000;
+    try {
+      const res = await fetch('/stocks', force ? { method: 'POST', headers: { 'X-ETF-Refresh': '1' } } : { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const prevRows = rows;
+      data = await res.json();
+      rows = data.selected || [];
+      badge.textContent = '入选 ' + rows.length;
+      if (JSON.stringify(prevRows) !== JSON.stringify(rows)) render(false);
+      const extra = data.risk_excluded_count ? ` · 利空排除 ${data.risk_excluded_count} 只` : '';
+      meta.textContent = data.day
+        ? `${data.day} · ${data.source || 'Tushare stk_factor_pro'} · 扫描 ${data.scanned || 0} 只${extra} · 入选 ${rows.length} 只 · 每日 15:30 自动刷新 · 更新于 ${data.updated || ''}`
+        : (data.error || '点击右上角「刷新 Tushare 因子」拉取最新因子选股。');
+      progWrap.hidden = !data.busy;
+      if (data.busy) {
+        const p = Number(data.progress_pct || 0);
+        progText.textContent = data.progress || '正在计算 Tushare 因子…';
+        progPct.textContent = p.toFixed(1) + '%';
+        progFill.style.width = Math.max(4, Math.min(100, p)) + '%';
+        delay = 1500;
+      }
+      refreshBtn.disabled = !!data.busy;
+    } catch {
+      meta.textContent = '暂时无法连接 Tushare 因子服务，请检查本地看板。';
+      progWrap.hidden = true;
+      refreshBtn.disabled = false;
+    } finally {
+      loading = false;
+      timer = setTimeout(() => load(false), delay);
+    }
+  }
+
+  refreshBtn.onclick = () => load(true);
+  window.addEventListener('hashchange', () => load(false));
+  if (location.hash === '#stocks') load(false);
+})();
+</script>
+</div>

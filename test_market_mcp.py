@@ -7,25 +7,21 @@ import sxfeed
 
 
 class ProviderTests(TestCase):
-    @patch("sxfeed._relay_api")
     @patch("market_mcp.configured",return_value=True)
     @patch("market_mcp.query")
-    def test_direct_first(self, query, configured, relay):
+    def test_direct_first(self, query, configured):
         query.return_value=[dict(ts_code="510300.SH",trade_date="20261228",close=3.97)]
         data=sxfeed.api("fund_daily",ts_code="510300.SH",trade_date="20261228")
         self.assertEqual(data.attrs["provider"],"Tushare MCP")
         self.assertEqual(data.iloc[0].close,3.97)
-        relay.assert_not_called()
 
-    @patch("sxfeed._relay_api",return_value=pd.DataFrame([dict(close=1)]))
-    @patch("sxfeed.ROOT")
     @patch("market_mcp.configured",return_value=True)
     @patch("market_mcp.query")
-    def test_failover(self, query, configured, root, relay):
+    def test_unavailable_raises(self, query, configured):
         query.side_effect=[[],RuntimeError(),[dict(trade_date="19991231")]]
         for _ in range(3):
-            self.assertEqual(sxfeed.api("daily",trade_date="20261228").iloc[0].close,1)
-        self.assertEqual(relay.call_count,3)
+            with self.assertRaises(RuntimeError):
+                sxfeed.api("daily",trade_date="20261228")
 
     @patch("market_mcp.query")
     def test_realtime_date_guard(self, query):

@@ -5,6 +5,19 @@
 #duck-charts figure+figure{border-left:1px solid var(--line)}
 #duck-charts figcaption{font-weight:600;margin-bottom:10px}
 #duck-charts figcaption span{margin-left:10px;font-size:12px;font-weight:400;color:var(--muted)}
+#duckhead-view .stock-plot{display:grid;grid-template-columns:38% 1fr;align-items:center;gap:6%;font-variant-numeric:tabular-nums}
+#duckhead-view .stock-ring{width:min(100%,172px);aspect-ratio:1;border-radius:50%;display:grid;place-items:center;justify-self:center;background:var(--line)}
+#duckhead-view .stock-ring strong{width:69%;aspect-ratio:1;background:var(--panel);border-radius:50%;display:grid;place-content:center;text-align:center;font-size:clamp(18px,2vw,28px);line-height:1.25}
+#duckhead-view .stock-ring small{color:var(--muted);font-weight:400;margin-top:3px;font-size:12px}
+#duckhead-view .stock-legend{display:grid;gap:4px;font-size:13px}
+#duckhead-view .stock-legend div{display:grid;grid-template-columns:9px 1fr auto 48px;align-items:center;gap:8px}
+#duckhead-view .stock-legend div:before{content:"";width:9px;height:9px;border-radius:3px;background:var(--color)}
+#duckhead-view .stock-legend span{text-align:right;color:var(--muted)}
+#duckhead-view .chip-btn{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;padding:4px 9px;border-radius:7px;font-size:12px;line-height:1.35;background:#142530;border:1px solid #304b5b;color:var(--text);cursor:pointer;text-align:left;font-variant-numeric:tabular-nums}
+#duckhead-view .chip-btn:hover{background:#1b3342;border-color:var(--accent)}
+#duckhead-view .chip-btn.good{border-color:#2e6b62;color:var(--accent)}
+#duckhead-view .chip-btn.risk{border-color:#7a3b3b;background:#26171a;color:var(--up)}
+#duckhead-view .chip-btn small{font-size:11px;color:var(--muted);display:block}
 #duck-industry-plot .stock-ring,#duck-industry-plot .stock-legend div{cursor:help}
 #duck-industry-plot .stock-legend div:is(:hover,:focus-visible){color:var(--accent);background:#21343e}
 #duck-industry-tip{position:fixed;z-index:35;pointer-events:none;width:min(380px,calc(100vw - 20px));padding:14px 16px;background:#152631;border:1px solid #46616e;border-radius:12px;box-shadow:0 12px 36px #0008;font-size:13px;line-height:1.65;white-space:pre-line}
@@ -14,6 +27,8 @@
 @media(max-width:900px){
   #duck-charts{grid-template-columns:1fr}
   #duck-charts figure+figure{border-left:0;border-top:1px solid var(--line)}
+  #duckhead-view .stock-plot{gap:4%;grid-template-columns:33% 1fr}
+  #duckhead-view .stock-legend div{gap:4px}
 }
 #duckhead-view header{align-items:center}
 #duckhead-view h1{font-size:clamp(28px,4vw,42px)}
@@ -62,7 +77,7 @@
 @media(max-width:760px){#duck-update{margin-top:12px}#duckhead-view .toolbar{padding:10px}#duck-search{flex:1 1 160px;min-width:0}}
 </style>
 <header>
-<div><h1>纯体态选妃</h1><p>全 A 股 + 港股近 2 年日线实时扫描（交易日 12:00 / 14:00 自动刷新）· 悬停股票列看近 180 日 K 线，悬停筹码列看筹码结构图</p></div>
+<div><h1>我的因子</h1><p>全 A 股 + 港股近 2 年日线实时扫描（交易日 17:00 自动刷新）· 悬停股票列看近 180 日 K 线，悬停筹码列看筹码结构图</p></div>
 <button type="button" id="duck-update">手动刷新全市场(A+港股)</button>
 </header>
 <p id="duck-meta" role="status"></p>
@@ -82,10 +97,9 @@
 <option value="A">仅 A 股</option>
 <option value="HK">仅港股</option>
 </select>
-<select id="duck-state-filter" aria-label="按筹码与量价状态筛选">
+<select id="duck-state-filter" aria-label="按筛选状态">
 <option value="">全部状态</option>
-<option value="volchip">量价健康 + 筹码清晰</option>
-<option value="chipclear">筹码清晰（远离套牢）</option>
+<option value="hotsector">🔥 热门板块重点推荐</option>
 <option value="fresh">今日新触发</option>
 <option value="watch">留池观察</option>
 </select>
@@ -102,17 +116,17 @@
 <figure><figcaption>总市值分布<span>亿元 · 按股票只数</span></figcaption><div class="stock-plot" id="duck-cap-plot"></div></figure>
 </div>
 <div id="duck-industry-tip" role="tooltip" hidden></div>
-<p class="chart-note">全市场筛选已自动排除历史高位（分位 ≥ 80%）、靠近上方套牢盘、流通/总市值 &lt; 30 亿、总市值 ≥ 5000 亿、ST / *ST 及重大利空标的，并优先置顶「量价齐升(未透支)」且「筹码清晰」标的。</p>
-<div class="table-wrap" tabindex="0" aria-label="纯体态条件匹配结果">
-<table aria-label="纯体态选妃结果"><thead><tr></tr></thead><tbody></tbody></table>
+<p class="chart-note">全市场筛选已自动排除历史高位（分位 ≥ 80%，热门板块 ≥ 88%）、流通市值 &lt; 35 亿 / 总市值 &lt; 30 亿（热门板块 &lt; 20 亿）、总市值 ≥ 5000 亿、ST / *ST 及重大利空标的；筹码分布仅作悬停参考、不作为硬排除项。</p>
+<div class="table-wrap" tabindex="0" aria-label="我的因子条件匹配结果">
+<table aria-label="我的因子结果"><thead><tr></tr></thead><tbody></tbody></table>
 <p id="duck-empty" class="muted" hidden style="padding:26px;text-align:center"></p>
 </div>
 </div>
 <div id="duck-kline-tip" role="tooltip" hidden></div>
 <div id="duck-chip-popover" role="tooltip" aria-label="筹码分布结构图" hidden></div>
 <details><summary>条件筛选规则与数据说明</summary>
-<p><b>数据独立存储与定时实时扫描</b>　全量扫描沪深北非 ST / 退市 A 股（~5100 只）+ 港股主板活跃标的（市值 30–5000 亿港币），盘中叠加腾讯实时行情获取最新价量，缓存与结果单独保存在 <code>.sx-cache/duckhead/</code>。交易日 <b>12:00</b> 与 <b>14:00</b> 自动运行一次，也可随时点击右上角手动刷新。</p>
-<p><b>统一形态、底部倍量横盘、上升通道回踩、盘中健康回踩、低位试盘消化、超跌远离套牢与留池观察规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部排除规则（含 <b>3 日涨 ≥ 20%</b> 与 <b>20 日涨 ≥ 20%</b> 硬排除；科创板未盈利 <code>-U/-UW</code> 创新药/科技股豁免业绩亏损排雷，仍保留减持/解禁/立案/质押等排雷）：包括<b>趋势线回踩</b>（近一年内 ≥ 3 个阶段性低点近似落在同一条水平/上升支撑趋势线上、期间未有效跌破，现价再次回落至趋势线附近，如华大九天形态）、<b>中枢下沿止跌</b>（45–60 日形成明显三段重叠水平震荡中枢、箱幅 12%–35%，回踩至中枢下沿 30% 区域且不破箱底收阳止跌，如立讯精密形态）、<b>中阳横盘放量上攻</b>（中/大阳放量起涨后横盘缩量蓄势 6–22 日、再温和放量上攻且未透支，如海量数据形态）、<b>底部特殊数字</b>（近 60 日阶段低点落在近 10 日内且精确出现豹子号/重复/对称/顺子/整十整百价，如 222.00、18.88、12.12，止跌且未透支）、<b>盘中健康回踩</b>（放量突破后 1–3 日盘中急探 ≥ 3% 回踩前支撑拉出长下影收阳承接、量能较前日缩量且未透支，如盛和资源形态）、<b>底部倍量横盘</b>（历史分位 ≤ 35% 且未透支，近 3–8 日出现 ≥ 2 倍量启动后窄幅横盘约一周且不破启动低点，如普联软件形态）、<b>上升通道回踩</b>（近 25 日高低点稳步抬高、旗形/通道内缩量回踩下沿不破前低，如泰凌微形态）、<b>低位试盘消化</b>（历史分位 ≤ 35% 且前期未涨，放巨量 ≥ 2 倍通过长上影释放抛压或高开低走消化套牢盘，如益方生物形态）、<b>超跌远离套牢</b>（连续大跌打出空间：10 日跌 ≥ 10% 或 20 日跌 ≥ 12%、60 日跌 ≥ 15% 或回撤 ≥ 18%、BIAS20 ≤ -7%、抛压趋缓且 Tushare 筹码距上方压力位空间 ≥ 15%）、<b>N字前两笔</b>（近 2–10 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 1%–15% 不破关键支撑；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 标记<b>N字止跌确认</b>）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：已入选标的自动进入独立观察池（<code>.sx-cache/duckhead/pool.json</code>）先保存 <b>3 个交易日</b>，超过 3 个交易日且确认不再符合技术与量价条件后自动删除；期间触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则提前移出。</p>
+<p><b>数据独立存储与定时实时扫描</b>　全量扫描沪深北非 ST / 退市 A 股（~5100 只）+ 港股主板活跃标的（市值 30–5000 亿港币），盘中叠加腾讯实时行情获取最新价量，缓存与结果单独保存在 <code>.sx-cache/duckhead/</code>。交易日 <b>17:00</b> 自动运行一次，也可随时点击右上角手动刷新。</p>
+<p><b>统一形态、底部倍量横盘、上升通道回踩、盘中健康回踩、低位试盘消化、超跌远离套牢与留池观察规则</b>　与「钱+体态选妃」共用同一套形态引擎与全部排除规则（含 <b>3 日涨 ≥ 20%</b> 与 <b>20 日涨 ≥ 20%</b> 硬排除；科创板未盈利 <code>-U/-UW</code> 创新药/科技股豁免业绩亏损排雷，仍保留减持/解禁/立案/质押等排雷）：包括<b>趋势线回踩</b>（近一年内 ≥ 3 个阶段性低点近似落在同一条水平/上升支撑趋势线上、期间未有效跌破，现价再次回落至趋势线附近，如华大九天形态）、<b>中枢下沿止跌</b>（45–60 日形成明显三段重叠水平震荡中枢、箱幅 12%–35%，回踩至中枢下沿 30% 区域且不破箱底收阳止跌，如立讯精密形态）、<b>中阳横盘放量上攻</b>（中/大阳放量起涨后横盘缩量蓄势 6–22 日、再温和放量上攻且未透支，如海量数据形态）、<b>底部特殊数字</b>（近 60 日阶段低点落在近 10 日内且精确出现豹子号/重复/对称/顺子/整十整百价，如 222.00、18.88、12.12，止跌且未透支）、<b>盘中健康回踩</b>（放量突破后 1–3 日盘中急探 ≥ 3% 回踩前支撑拉出长下影收阳承接、量能较前日缩量且未透支，如盛和资源形态）、<b>底部倍量横盘</b>（历史分位 ≤ 35% 且未透支，近 3–8 日出现 ≥ 2 倍量启动后窄幅横盘约一周且不破启动低点，如普联软件形态）、<b>上升通道回踩</b>（近 25 日高低点稳步抬高、旗形/通道内缩量回踩下沿不破前低，如泰凌微形态）、<b>低位试盘消化</b>（历史分位 ≤ 35% 且前期未涨，放量 ≥ 1 倍通过长上影释放抛压或高开低走消化套牢盘，如益方生物形态）、<b>超跌远离套牢</b>（连续大跌打出空间：10 日跌 ≥ 10% 或 20 日跌 ≥ 12%、60 日跌 ≥ 15% 或回撤 ≥ 18%、BIAS20 ≤ -7%、抛压趋缓且 Tushare 筹码距上方压力位空间 ≥ 15%）、<b>N字前两笔</b>（近 2–10 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 1%–15% 不破关键支撑；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 标记<b>N字止跌确认</b>）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：已入选标的自动进入独立观察池（<code>.sx-cache/duckhead/pool.json</code>）先保存 <b>3 个交易日</b>，超过 3 个交易日且确认不再符合技术与量价条件后自动删除；期间触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则提前移出。</p>
 <p><b>历史位置百分比</b>　按该股近 2 年复权收盘价不高于当前收盘价的交易日占比计算，≥ 80% 已自动排除，越低代表所处位置越低。</p>
 </details>
 <script>
@@ -483,8 +497,7 @@
     const rowPats = r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || []);
     const matchMarket = r => !marketFilter.value || ((r.market || (String(r.code || '').endsWith('.HK') ? 'HK' : 'A')) === marketFilter.value);
     const matchState = r => !stateFilter.value || ({
-      volchip: (r.patterns || []).includes('量价齐升(未透支)') && !!r.chip_clear,
-      chipclear: !!r.chip_clear,
+      hotsector: !!r.hot_sector,
       fresh: r.pick && !r.watch_only,
       watch: !!r.watch_only,
     })[stateFilter.value];
@@ -492,12 +505,13 @@
       matchMarket(r) &&
       matchState(r) &&
       (!patternFilter.value || rowPats(r).includes(patternFilter.value)) &&
-      [r.name, r.code, r.industry, ...rowPats(r)].join(' ').toLowerCase().includes(q)
+      [r.name, r.code, r.industry, ...(r.hot_sectors || []), ...rowPats(r)].join(' ').toLowerCase().includes(q)
     );
     drawCharts(filtered);
     filtered.sort((a, b) => {
       if (sort === 'patterns') {
         return direction * (rowPats(a).length - rowPats(b).length)
+          || (Number(!a.hot_sector) - Number(!b.hot_sector))
           || (Number(!!a.watch_only) - Number(!!b.watch_only))
           || ((a.percentile ?? 100) - (b.percentile ?? 100));
       }
@@ -558,6 +572,12 @@
           }
           small.textContent = r.code + suffix;
           td.append(small);
+          if (r.hot_sector && (r.hot_sectors || []).length) {
+            const hot = document.createElement('small');
+            hot.style.cssText = 'color:#ffd166;font-weight:600';
+            hot.textContent = '🔥 ' + r.hot_sectors.slice(0, 2).join(' · ');
+            td.append(hot);
+          }
           if ((r.kline60 || r.kline30 || r.kline15)?.length) {
             td.classList.add('kline-hover');
             td.tabIndex = 0;

@@ -854,19 +854,22 @@ class StockScreenTest(unittest.TestCase):
         # 2026-12-28 is Monday; 2026-12-27 is Sunday
         mon = lambda h, m: datetime(2026, 12, 28, h, m, tzinfo=CHINA_TIME)
         sun = lambda h, m: datetime(2026, 12, 27, h, m, tzinfo=CHINA_TIME)
-        self.assertFalse(etf_dashboard.stock_scheduled(mon(12, 30)))
-        self.assertTrue(etf_dashboard.stock_scheduled(mon(13, 30)))
         self.assertTrue(etf_dashboard.stock_scheduled(mon(15, 30)))
-        self.assertTrue(etf_dashboard.stock_scheduled(mon(10, 30)))
-        self.assertFalse(etf_dashboard.stock_scheduled(mon(15, 0)))
-        self.assertFalse(etf_dashboard.stock_scheduled(sun(12, 0)))
+        self.assertFalse(etf_dashboard.stock_scheduled(mon(14, 0)))
+        self.assertFalse(etf_dashboard.stock_scheduled(sun(15, 30)))
+        self.assertTrue(etf_dashboard.duckhead_scheduled(mon(17, 0)))
+        self.assertFalse(etf_dashboard.duckhead_scheduled(mon(12, 0)))
+        self.assertTrue(etf_dashboard.sector_scheduled(mon(9, 30)))
+        self.assertTrue(etf_dashboard.sector_scheduled(mon(11, 30)))
+        self.assertTrue(etf_dashboard.sector_scheduled(mon(15, 0)))
+        self.assertFalse(etf_dashboard.sector_scheduled(mon(10, 15)))
+        self.assertTrue(etf_dashboard.backtest_scheduled(mon(17, 0)))
+        self.assertFalse(etf_dashboard.backtest_scheduled(mon(15, 0)))
 
-        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 09:30"}, mon(10, 29)))
-        self.assertTrue(stock_screen.refresh_due({"updated": "2026-12-28 09:30"}, mon(12, 5)))
-        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 12:01"}, mon(12, 29)))
-        self.assertTrue(stock_screen.refresh_due({"updated": "2026-12-28 12:01"}, mon(15, 35)))
-        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 15:31"}, mon(16, 0)))
-        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-25 15:31"}, sun(16, 0)))
+        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 09:30"}, mon(13, 59)))
+        self.assertTrue(stock_screen.refresh_due({"updated": "2026-12-28 09:30"}, mon(14, 0)))
+        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-28 14:01"}, mon(15, 35)))
+        self.assertFalse(stock_screen.refresh_due({"updated": "2026-12-25 14:01"}, sun(16, 0)))
 
     def test_min_price_filter(self):
         for price, excluded in [(4.99, True), (1.20, True), (5.00, False), (5.01, False)]:
