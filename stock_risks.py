@@ -872,10 +872,122 @@ def _load_weekly_risks():
     return {}
 
 
-def screen_risks(stocks, today, fallback=None):
-    """Evaluate major negative risks for a dict of {code: name} with a 7-day per-stock cache."""
+HK_LIST_DATE_CACHE = ROOT / "hk_list_dates.json"
+
+
+def _parse_iso_day(val):
+    s = str(val or "").strip()
+    if not s:
+        return None
+    if len(s) == 8 and s.isdigit():
+        s = f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+    else:
+        s = s.split(" ")[0].replace("/", "-")
+        parts = s.split("-")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            s = f"{int(parts[0]):04d}-{int(parts[1]):02d}-{int(parts[2]):02d}"
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def hk_unlock_date(list_day):
+    """HK IPO lock-up unlock date is 1 year after listing date."""
+    d = list_day if isinstance(list_day, date) else _parse_iso_day(list_day)
+    if d is None:
+        return None
+    try:
+        return d.replace(year=d.year + 1)
+    except ValueError:
+        # Handle Feb 29 listing dates
+        return date(d.year + 1, 2, 28)
+
+
+def _fetch_hk_list_date_one(code):
+    """Fetch HK stock listing date (YYYY-MM-DD) from Eastmoney HK F10 CompanyProfile."""
+    c5 = str(code or "").replace(".HK", "").strip().zfill(5)
+    try:
+        r = _DIRECT.get(
+            "https://emweb.securities.eastmoney.com/PC_HKF10/CompanyProfile/PageAjax",
+            params=dict(code=c5),
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=8,
+        )
+        r.raise_for_status()
+        ssrq = (r.json().get("zqzl") or {}).get("ssrq")
+        d = _parse_iso_day(ssrq)
+        return str(d) if d else ""
+    except (requests.RequestException, ValueError, TypeError):
+        return ""
+
+
+def screen_hk_risks(hk_stocks, today, list_dates=None, bars_by_code=None):
+    """Screen HK stocks for 1-year IPO lock-up unlock within +/- UNLOCK_WINDOW_DAYS (30 days)."""
+    if not hk_stocks:
+        return {}
+    list_dates = list_dates or {}
+    bars_by_code = bars_by_code or {}
+    cached = {}
+    if HK_LIST_DATE_CACHE.exists():
+        try:
+            raw = json.loads(HK_LIST_DATE_CACHE.read_bytes())
+            if isinstance(raw, dict):
+                cached = raw
+        except (OSError, ValueError):
+            cached = {}
+
+    missing = []
+    for code in hk_stocks:
+        if list_dates.get(code) or cached.get(code):
+            continue
+        bars = bars_by_code.get(code) or []
+        if bars and len(bars) < 420:
+            # Recent IPO within 2-year download window: first bar date is exact listing date
+            continue
+        missing.append(code)
+    if missing:
+        with ThreadPoolExecutor(6) as pool:
+            for code, ld in zip(missing, pool.map(_fetch_hk_list_date_one, missing)):
+                if ld:
+                    cached[code] = ld
+        if cached:
+            save(HK_LIST_DATE_CACHE, cached)
+
+    out = {}
+    for code, name in hk_stocks.items():
+        risks = []
+        ld_raw = list_dates.get(code) or cached.get(code)
+        if not ld_raw:
+            bars = bars_by_code.get(code) or []
+            if bars and len(bars) < 420:
+                ld_raw = str(bars[0][0])
+        ld = _parse_iso_day(ld_raw)
+        if ld:
+            uday = hk_unlock_date(ld)
+            if uday and abs((today - uday).days) <= UNLOCK_WINDOW_DAYS:
+                risks.append(dict(
+                    kind="港股周年解禁",
+                    day=str(uday),
+                    detail=f"港股上市满一年解禁 {uday}（上市日 {ld}）",
+                    source="港股上市日",
+                ))
+        out[code] = risks
+    return out
+
+
+def screen_risks(stocks, today, fallback=None, hk_list_dates=None, hk_bars=None):
+    """Evaluate major negative risks for a dict of {code: name} (A-shares + HK stocks) with a 7-day cache."""
     if not stocks:
         return {}
+    hk_stocks = {c: n for c, n in stocks.items() if str(c).upper().endswith(".HK")}
+    a_stocks = {c: n for c, n in stocks.items() if c not in hk_stocks}
+    results = {}
+    if hk_stocks:
+        results.update(screen_hk_risks(hk_stocks, today, list_dates=hk_list_dates, bars_by_code=hk_bars))
+    if not a_stocks:
+        return results
+    stocks = a_stocks
     now_ts = time.time()
     weekly = _load_weekly_risks()
 
@@ -903,7 +1015,6 @@ def screen_risks(stocks, today, fallback=None):
             risks.append(ts_unlock[code])
         return risks
 
-    results = {}
     stale = {}
     for code, name in stocks.items():
         entry = weekly.get(code)

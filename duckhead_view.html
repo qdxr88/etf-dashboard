@@ -104,6 +104,15 @@
 <option value="watch">留池观察</option>
 </select>
 <select id="duck-pattern-filter" aria-label="按命中条件筛选"><option value="">全部条件</option></select>
+<select id="duck-score-filter" aria-label="按打分筛选">
+<option value="">全部打分</option>
+<option value="85">≥ 85 分</option>
+<option value="80">≥ 80 分</option>
+<option value="75">≥ 75 分</option>
+<option value="70">≥ 70 分</option>
+<option value="65">≥ 65 分</option>
+<option value="60">≥ 60 分</option>
+</select>
 <input id="duck-search" type="search" aria-label="搜索股票" placeholder="名称、代码、行业或条件">
 <span class="muted" id="duck-total" aria-live="polite"></span>
 <div id="duck-export-tools" title="按当前筛选和排序导出六位股票代码，每行一个。东方财富若只接受文本文档，请选择 TXT。">
@@ -136,7 +145,7 @@
   const update = find('#duck-update'), meta = find('#duck-meta'), search = find('#duck-search');
   const marketFilter = find('#duck-market-filter');
   const stateFilter = find('#duck-state-filter');
-  const patternFilter = find('#duck-pattern-filter'), badge = find('#duck-badge');
+  const patternFilter = find('#duck-pattern-filter'), scoreFilter = find('#duck-score-filter'), badge = find('#duck-badge');
   const exportBtn = find('#duck-export'), exportFmt = find('#duck-format');
   const progressWrap = find('#duck-progress-wrap'), progressText = find('#duck-progress-text');
   const progressPct = find('#duck-progress-pct'), progressFill = find('#duck-progress-fill');
@@ -146,6 +155,7 @@
   const money = n => n.toFixed(2), pct = n => n.toFixed(2) + '%', yes = b => b ? '是' : '否';
   const columns = [
     ['name', '股票'],
+    ['score', '打分'],
     ['entry_day', '入选日期'],
     ['patterns', '命中条件', v => (v || []).join(' · ') || '—'],
     ['winner_rate', '筹码位置'],
@@ -181,7 +191,7 @@
   exportBtn.onclick = () => {
     if (!exportCodes.length) return;
     const fmt = exportFmt.value;
-    const cond = patternFilter.value ? '_' + patternFilter.value : '';
+    const cond = (patternFilter.value ? '_' + patternFilter.value : '') + (scoreFilter.value ? '_≥' + scoreFilter.value + '分' : '');
     const file = new Blob([exportCodes.join('\r\n') + '\r\n'], {
       type: fmt === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8'
     });
@@ -501,9 +511,11 @@
       fresh: r.pick && !r.watch_only,
       watch: !!r.watch_only,
     })[stateFilter.value];
+    const minScore = scoreFilter.value ? Number(scoreFilter.value) : null;
     const filtered = rows.filter(r =>
       matchMarket(r) &&
       matchState(r) &&
+      (minScore === null || (r.score != null && r.score >= minScore)) &&
       (!patternFilter.value || rowPats(r).includes(patternFilter.value)) &&
       [r.name, r.code, r.industry, ...(r.hot_sectors || []), ...rowPats(r)].join(' ').toLowerCase().includes(q)
     );
@@ -553,6 +565,21 @@
           btn.onfocus = () => showChipPopover(r, btn);
           btn.onblur = () => { chipPop.hidden = true; };
           td.append(btn);
+          continue;
+        }
+        if (key === 'score') {
+          const sc = r.score;
+          td.textContent = sc != null ? sc.toFixed(1) : '—';
+          if (sc != null) {
+            td.style.fontWeight = '700';
+            if (sc >= 75) td.className = 'good';
+            else if (sc < 55) td.className = 'muted';
+          }
+          if (r.score_detail) {
+            const sub = document.createElement('small');
+            sub.textContent = r.score_detail;
+            td.append(sub);
+          }
           continue;
         }
         if (key === 'entry_day') {
@@ -607,6 +634,7 @@
   marketFilter.onchange = render;
   stateFilter.onchange = render;
   patternFilter.onchange = render;
+  scoreFilter.onchange = render;
   search.oninput = render;
 
   async function load(force = false) {
@@ -637,9 +665,22 @@
       showConditionAlerts();
       if (JSON.stringify(prevRows) !== JSON.stringify(rows) || JSON.stringify(prevProfiles) !== JSON.stringify(data.profiles)) {
         const chosen = patternFilter.value;
-        const names = [...new Set(rows.flatMap(r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || [])))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-        patternFilter.replaceChildren(new Option('全部条件', ''), ...names.map(name => new Option(name, name)));
+        const counts = new Map();
+        for (const r of rows) {
+          const pats = (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || []);
+          for (const p of new Set(pats)) counts.set(p, (counts.get(p) || 0) + 1);
+        }
+        const names = [...counts.keys()].sort((a, b) => (counts.get(b) - counts.get(a)) || a.localeCompare(b, 'zh-CN'));
+        patternFilter.replaceChildren(
+          new Option(`全部条件 (${rows.length})`, ''),
+          ...names.map(name => new Option(`${name} (${counts.get(name)})`, name))
+        );
         if (names.includes(chosen)) patternFilter.value = chosen;
+        for (const opt of scoreFilter.options) {
+          const base = opt.dataset.base || (opt.dataset.base = opt.textContent.replace(/\s*\(\d+\)$/, ''));
+          const n = opt.value === '' ? rows.length : rows.filter(r => r.score != null && r.score >= Number(opt.value)).length;
+          opt.textContent = `${base} (${n})`;
+        }
         render(false);
       }
       const sourceLabel = data.relay ? (data.provider||'历史缓存') : '腾讯/新浪/牛牛股';

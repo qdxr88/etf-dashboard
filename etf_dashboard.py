@@ -90,7 +90,7 @@ def sector_scheduled(now):
 
 
 def backtest_scheduled(now):
-    """Auto-refresh 选妃回测 once daily at 17:00 on weekdays."""
+    """Auto-refresh 回测 once daily at 17:00 on weekdays."""
     return now.weekday() < 5 and now.strftime("%H:%M") == "17:00"
 
 
@@ -178,7 +178,7 @@ def monitor():
             try:
                 from selection_backtest import snapshot as backtest_snapshot
                 backtest_snapshot(force=True)
-                print(now, "已触发选妃回测 17:00 定时刷新", flush=True)
+                print(now, "已触发回测 17:00 定时刷新", flush=True)
             except Exception as exc:
                 print("回测定刷新触发失败", exc, flush=True)
         first = False
@@ -306,18 +306,19 @@ class Dashboard(BaseHTTPRequestHandler):
             content = content[:start] + (stock_view() + duckhead_view() + sector_view() + backtest_view()).encode() + content[end:]
             if b'href="#duckhead"' not in content:
                 content = content.replace(b'<a href="#stocks">\xe4\xb8\xaa\xe8\x82\xa1</a>',
-                                          '<a href="#stocks">Tushare因子</a>\n<a href="#duckhead">我的因子</a>\n<a href="#sectors">板块追踪</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
+                                          '<a href="#stocks">Tushare因子</a>\n<a href="#duckhead">我的因子</a>\n<a href="#sectors">板块追踪</a>\n<a href="#backtest">回测</a>'.encode(), 1)
             else:
                 content = content.replace('<a href="#stocks">个股</a>'.encode(), '<a href="#stocks">Tushare因子</a>'.encode(), 1)
                 content = content.replace('<a href="#stocks">钱+体态选妃</a>'.encode(), '<a href="#stocks">Tushare因子</a>'.encode(), 1)
                 content = content.replace('<a href="#duckhead">老鸭头</a>'.encode(), '<a href="#duckhead">我的因子</a>'.encode(), 1)
                 content = content.replace('<a href="#duckhead">纯体态选妃</a>'.encode(), '<a href="#duckhead">我的因子</a>'.encode(), 1)
+                content = content.replace('<a href="#backtest">选妃回测</a>'.encode(), '<a href="#backtest">回测</a>'.encode(), 1)
                 if b'href="#sectors"' not in content:
                     content = content.replace('<a href="#duckhead">我的因子</a>'.encode(),
                                               '<a href="#duckhead">我的因子</a>\n<a href="#sectors">板块追踪</a>'.encode(), 1)
                 if b'href="#backtest"' not in content:
                     content = content.replace('<a href="#sectors">板块追踪</a>'.encode(),
-                                              '<a href="#sectors">板块追踪</a>\n<a href="#backtest">选妃回测</a>'.encode(), 1)
+                                              '<a href="#sectors">板块追踪</a>\n<a href="#backtest">回测</a>'.encode(), 1)
             new_script = DASHBOARD.split('function showMarket()', 1)[1].split('const query =', 1)[0]
             old_start = content.find(b'function showMarket()')
             old_end = content.find(b'const query =', old_start)

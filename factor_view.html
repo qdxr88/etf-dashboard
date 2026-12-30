@@ -370,6 +370,20 @@
       data = await res.json();
       rows = data.selected || [];
       badge.textContent = '入选 ' + rows.length;
+      {
+        const counts = new Map();
+        let multiCnt = 0;
+        for (const r of rows) {
+          const pats = r.patterns || [];
+          if (pats.length >= 2) multiCnt++;
+          for (const p of new Set(pats)) counts.set(p, (counts.get(p) || 0) + 1);
+        }
+        for (const opt of comboFilter.options) {
+          const base = opt.dataset.base || (opt.dataset.base = opt.textContent.replace(/\s*\(\d+\)$/, ''));
+          const n = opt.value === '' ? rows.length : opt.value === '__multi__' ? multiCnt : (counts.get(opt.value) || 0);
+          opt.textContent = `${base} (${n})`;
+        }
+      }
       if (JSON.stringify(prevRows) !== JSON.stringify(rows)) render(false);
       const extra = data.risk_excluded_count ? ` · 利空排除 ${data.risk_excluded_count} 只` : '';
       meta.textContent = data.day

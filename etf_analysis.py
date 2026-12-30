@@ -765,7 +765,7 @@ details{padding:12px 16px;margin-top:16px} details p{margin-top:8px} summary{cur
 <a href="#stocks">Tushare因子</a>
 <a href="#duckhead">我的因子</a>
 <a href="#sectors">板块追踪</a>
-<a href="#backtest">选妃回测</a>
+<a href="#backtest">回测</a>
 </nav>
 __STOCK_VIEW__
 __DUCKHEAD_VIEW__

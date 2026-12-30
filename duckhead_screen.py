@@ -15,7 +15,7 @@ import stock_risks
 import sxfeed
 import ts_funds
 from etf_analysis import CHINA_TIME, tencent_daily
-from stock_patterns import VOL_PRICE_HEALTHY, should_retain_watch, watch_pool_limit
+from stock_patterns import DEEP_DROP_SPACE, VOL_PRICE_HEALTHY, should_retain_watch, watch_pool_limit
 from stock_screen import (
     apply_selection,
     check_turnover,
@@ -263,7 +263,8 @@ def fetch_hk_universe(day):
         mkt = str(getattr(row, "market", "") or "")
         if not re.fullmatch(r"\d{5}\.HK", ts) or (mkt and mkt != "主板"):
             continue
-        stocks.append(dict(code=ts, symbol="hk" + ts[:5], name=name))
+        ld = str(getattr(row, "list_date", "") or "").strip()
+        stocks.append(dict(code=ts, symbol="hk" + ts[:5], name=name, list_date=ld))
     if stocks:
         save(HK_UNIVERSE_CACHE, dict(day=str(day), stocks=stocks))
     return stocks
@@ -432,6 +433,90 @@ def make_kline15(bars, volume):
     return make_kline(bars, volume, 15)
 
 
+def _is_only_deep_drop(patterns):
+    """Return True when a stock ONLY matches 超跌远离套牢 without any other pattern."""
+    pats = [p for p in (patterns or []) if p]
+    return len(pats) == 1 and pats[0] == DEEP_DROP_SPACE
+
+
+def compute_my_score(row):
+    """Compute 0-100 composite score for 我的因子:
+    1) Recent gain sweet-spot (0-30): rewards early gentle start, penalizes overextended run-ups;
+    2) Matched factor count (0-30);
+    3) Recent hot sector/industry resonance (0-20);
+    4) Market cap sweet-spot near 100-300B CNY (0-20).
+    Returns (score: float, detail: str).
+    """
+    # 1. Recent gain (week 0-16 + gain20 0-14 = 0-30)
+    w = row.get("week")
+    if w is None:
+        s_w = 8.0
+    elif 1.0 <= w <= 7.0:
+        s_w = 16.0  # 刚开始温和上涨：加分满分
+    elif -2.0 <= w < 1.0:
+        s_w = 12.0  # 蓄势待发
+    elif 7.0 < w <= 11.0:
+        s_w = 11.0  # 略有加速
+    elif -6.0 <= w < -2.0:
+        s_w = 9.0   # 温和回踩
+    elif 11.0 < w <= 15.0:
+        s_w = 5.0   # 短期偏高降分
+    else:
+        s_w = 2.0   # 短期过热或明显走弱低分
+
+    g20 = row.get("gain20")
+    if g20 is None:
+        s_20 = 7.0
+    elif 2.0 <= g20 <= 10.0:
+        s_20 = 14.0  # 月度刚起势：满分
+    elif -5.0 <= g20 < 2.0:
+        s_20 = 11.0  # 底部横盘
+    elif 10.0 < g20 <= 14.0:
+        s_20 = 9.0   # 趋势初成
+    elif -12.0 <= g20 < -5.0:
+        s_20 = 8.0
+    elif 14.0 < g20 <= 20.0:
+        s_20 = 3.0   # 近一月涨太多明显降分
+    else:
+        s_20 = 5.0 if g20 < -12.0 else 1.0
+    gain_score = s_w + s_20
+
+    # 2. Matched factor count (0-30)
+    pats = row.get("patterns") or []
+    eff_pats = pats if pats else (row.get("entry_patterns") or [])
+    n_pat = len(eff_pats)
+    pat_map = {0: 0.0, 1: 10.0, 2: 17.0, 3: 23.0, 4: 27.0}
+    pat_score = pat_map.get(n_pat, 30.0)
+    if row.get("watch_only") and not pats:
+        pat_score = round(pat_score * 0.75, 1)
+
+    # 3. Recent hot industry / sector resonance (0-20)
+    if row.get("hot_sector"):
+        n_hot = max(1, len(row.get("hot_sectors") or []))
+        hot_score = min(20.0, 16.0 + (n_hot - 1) * 2.0)
+    else:
+        hot_score = 4.0
+
+    # 4. Market cap sweet-spot near 100-300B CNY (0-20)
+    cap = row.get("cap")
+    if cap is None or cap <= 0:
+        cap_score = 10.0
+    elif 100.0 <= cap <= 300.0:
+        cap_score = 20.0
+    elif (70.0 <= cap < 100.0) or (300.0 < cap <= 500.0):
+        cap_score = 15.0
+    elif (50.0 <= cap < 70.0) or (500.0 < cap <= 800.0):
+        cap_score = 11.0
+    elif (35.0 <= cap < 50.0) or (800.0 < cap <= 1500.0):
+        cap_score = 7.0
+    else:
+        cap_score = 3.0
+
+    total = round(min(100.0, max(0.0, gain_score + pat_score + hot_score + cap_score)), 1)
+    detail = f"涨{gain_score:g} · 因{pat_score:g} · 热{hot_score:g} · 值{cap_score:g}"
+    return total, detail
+
+
 def evaluate_bars(code, name, bars, volume, day_str, *, include_watch=False):
     """Run unified pattern matching & technical exclusion rules on one stock's daily bars."""
     if is_st(name) or not bars or bars[-1][0] != day_str:
@@ -439,6 +524,8 @@ def evaluate_bars(code, name, bars, volume, day_str, *, include_watch=False):
     row = dict(code=code, name=name)
     row.update(signals(bars, volume, code))
     apply_selection(row, day_str)
+    if _is_only_deep_drop(row.get("patterns")):
+        row["pick"] = False
     if not row["pick"] and not include_watch:
         return None
     row["kline60"] = make_kline(bars, volume, 180)
@@ -458,41 +545,91 @@ def detect_duckhead(bars, volume):
     return row
 
 
-def fetch_all_a_shares(day):
-    """Fetch all non-ST A-share stocks (code, name) in a single request from CNINFO."""
-    if UNIVERSE_CACHE.exists():
-        try:
-            cached = json.loads(UNIVERSE_CACHE.read_text(encoding="utf8"))
-            if cached.get("day") == str(day) and len(cached.get("stocks", [])) >= 4000:
-                return [s for s in cached["stocks"] if not is_st(s.get("name"))]
-        except (ValueError, OSError):
-            pass
-
-    _set_progress("正在获取全市场 A 股列表…", 0, 1, 0)
-    for attempt in range(3):
-        try:
-            r = requests.get(CNINFO_STOCKS, timeout=15)
-            r.raise_for_status()
-            rows = r.json().get("stockList") or []
-            break
-        except (requests.RequestException, ValueError, KeyError):
-            if attempt == 2:
-                raise
-            time.sleep(1 + attempt)
-
+def _filter_a_share_stocks(pairs):
     stocks = {}
-    for item in rows:
-        code = str(item.get("code", ""))
-        name = str(item.get("zwjc") or code)
+    for code, name in pairs:
+        code = str(code or "").strip()
+        name = str(name or code).strip()
         if (not re.fullmatch(r"[0-9]{6}", code) or not code.startswith(A_SHARE_PREFIX)
                 or name.startswith("PT") or "退" in name or is_st(name)):
             continue
         stocks[code] = dict(code=code, name=name)
-    result = sorted(stocks.values(), key=lambda x: x["code"])
-    if len(result) < 4000:
-        raise ValueError(f"Incomplete A-share universe: {len(result)}")
-    save(UNIVERSE_CACHE, dict(day=str(day), stocks=result))
-    return result
+    return sorted(stocks.values(), key=lambda x: x["code"])
+
+
+def fetch_all_a_shares(day):
+    """Fetch all non-ST A-share stocks (code, name): Tushare stock_basic -> CNINFO -> local cache."""
+    stale_cache = None
+    if UNIVERSE_CACHE.exists():
+        try:
+            cached = json.loads(UNIVERSE_CACHE.read_text(encoding="utf8"))
+            cstocks = [s for s in cached.get("stocks", []) if not is_st(s.get("name"))]
+            if len(cstocks) >= 4000:
+                if cached.get("day") == str(day):
+                    return cstocks
+                stale_cache = cstocks
+        except (ValueError, OSError):
+            pass
+
+    _set_progress("正在获取全市场 A 股列表…", 0, 1, 0)
+    # 1) Prefer Tushare stock_basic when configured
+    if sxfeed.available():
+        try:
+            df = sxfeed.api("stock_basic", list_status="L")
+            if df is not None and not df.empty:
+                pairs = [
+                    (str(r.get("symbol") or str(r.get("ts_code") or "")[:6]), r.get("name"))
+                    for _, r in df.iterrows()
+                ]
+                result = _filter_a_share_stocks(pairs)
+                if len(result) >= 4000:
+                    save(UNIVERSE_CACHE, dict(day=str(day), stocks=result))
+                    return result
+        except Exception:
+            pass
+
+    # 2) Fallback to CNINFO with browser headers (avoid 555 anti-bot rejection)
+    cninfo_err = None
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://www.cninfo.com.cn/",
+    }
+    for attempt in range(2):
+        try:
+            with requests.Session() as s:
+                s.trust_env = False
+                r = s.get(CNINFO_STOCKS, headers=headers, timeout=12)
+                r.raise_for_status()
+                rows = r.json().get("stockList") or []
+            result = _filter_a_share_stocks((item.get("code"), item.get("zwjc")) for item in rows)
+            if len(result) >= 4000:
+                save(UNIVERSE_CACHE, dict(day=str(day), stocks=result))
+                return result
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            cninfo_err = exc
+            if attempt == 0:
+                time.sleep(0.8)
+
+    # 3) Fallback to local Tushare stock_basic cache (.tushare-cache/tushare_funds/stock_basic_.json)
+    sb_path = ROOT / ".tushare-cache" / "tushare_funds" / "stock_basic_.json"
+    if sb_path.exists():
+        try:
+            sb = json.loads(sb_path.read_text(encoding="utf8"))
+            if isinstance(sb, dict):
+                result = _filter_a_share_stocks(
+                    (str(k)[:6], v.get("name") if isinstance(v, dict) else v)
+                    for k, v in sb.items()
+                )
+                if len(result) >= 4000:
+                    save(UNIVERSE_CACHE, dict(day=str(day), stocks=result))
+                    return result
+        except (ValueError, OSError):
+            pass
+
+    # 4) Final fallback: reuse most recent universe.json cache rather than failing the scan
+    if stale_cache:
+        return stale_cache
+    raise RuntimeError(f"无法获取全市场 A 股列表（巨潮返回：{cninfo_err}）")
 
 
 def download_two_year(code, day, start, relay):
@@ -649,13 +786,24 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             list(pool.map(_run_turnover, need_turnover))
     turnover_kept = [r for r in cap_kept if r["pick"]]
 
-    # 3. Major negative risks exclusion (A-shares only: reductions, unlocks, CSRC investigations, penalties, ST)
+    # 3. Major negative risks exclusion (A-shares: reductions/unlocks +/-30d, CSRC/penalties/pledges/ST;
+    #    HK stocks: IPO 1-year lock-up unlock +/-30d)
     risk_excluded = 0
-    risk_targets = {r["code"]: r["name"] for r in [*turnover_kept, *watch_kept] if not _is_hk(r["code"])}
+    risk_targets = {r["code"]: r["name"] for r in [*turnover_kept, *watch_kept]}
     if risk_targets:
-        _set_progress(f"正在核查 {len(risk_targets)} 只候选及留池股重大利空公告…", total, total, len(turnover_kept))
+        _set_progress(f"正在核查 {len(risk_targets)} 只候选及留池股重大利空、减持与解禁（含港股周年解禁）…", total, total, len(turnover_kept))
         risk_day = max(day, datetime.now(CHINA_TIME).date())
-        risk_map = stock_risks.screen_risks(risk_targets, risk_day)
+        hk_list_dates = {}
+        if HK_UNIVERSE_CACHE.exists():
+            try:
+                for it in json.loads(HK_UNIVERSE_CACHE.read_text(encoding="utf8")).get("stocks", []):
+                    if it.get("code") and it.get("list_date"):
+                        hk_list_dates[it["code"]] = it["list_date"]
+            except (OSError, ValueError):
+                pass
+        risk_map = stock_risks.screen_risks(
+            risk_targets, risk_day, hk_list_dates=hk_list_dates, hk_bars=bars_by_code,
+        )
     else:
         risk_map = {}
 
@@ -1067,7 +1215,11 @@ def snapshot(force=False):
     global profile_attempt
     report = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
     if report.get("rows"):
-        report["rows"] = [r for r in report["rows"] if not is_st(r.get("name"))]
+        report["rows"] = [
+            r for r in report["rows"]
+            if not is_st(r.get("name"))
+            and not _is_only_deep_drop(r.get("patterns") or r.get("entry_patterns"))
+        ]
         for r in report["rows"]:
             if not r.get("kline60") or len(r["kline60"]) < 180:
                 fname = ("hk_" + r["code"][:-3] + ".json") if _is_hk(r["code"]) else (r["code"] + ".json")
@@ -1091,6 +1243,10 @@ def snapshot(force=False):
                     sector_screen.tag_hot_sector(r, hot_ctx, profiles)
         except Exception:
             pass
+        for r in report["rows"]:
+            sc, sd = compute_my_score(r)
+            r["score"] = sc
+            r["score_detail"] = sd
     report["profiles"] = {c: profiles[c] for c in codes if c in profiles}
     if not profile_lock.locked() and time.time() - profile_attempt > 60:
         pending = [c for c in codes if time.time() - profiles.get(c, {}).get("fetched", 0) > 7 * 86400]

@@ -260,31 +260,39 @@ class StockScreenTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             with patch.object(sb, "ARCHIVE_ROOT", tmp_path):
-                # 1. Past trading day is frozen once archived (cannot drop or alter historical picks)
-                sb.archive_selection("stocks", {
+                # 0. Non-duckhead sources and duckhead stocks with score < 70 are excluded from backtest
+                self.assertIsNone(sb.archive_selection("stocks", {
                     "day": "2026-12-20",
-                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "patterns": ["阳包阴"]},
-                                 {"code": "600002", "name": "乙", "price": 20.0, "patterns": ["老鸭头"]}],
-                })
-                sb.archive_selection("stocks", {
+                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "score": 90.0, "patterns": ["阳包阴"]}],
+                }))
+
+                # 1. Past trading day is frozen once archived (only score >= 70 enters, cannot drop/alter)
+                sb.archive_selection("duckhead", {
                     "day": "2026-12-20",
-                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "patterns": ["阳包阴"]}],
+                    "rows": [{"code": "600001", "name": "甲", "price": 10.0, "score": 78.0, "patterns": ["阳包阴"]},
+                             {"code": "600002", "name": "乙", "price": 20.0, "score": 72.0, "patterns": ["老鸭头"]},
+                             {"code": "600009", "name": "低分", "price": 15.0, "score": 65.0, "patterns": ["老鸭头"]}],
                 })
-                saved = sb._load_json(tmp_path / "stocks" / "2026-12-20.json", {})
+                sb.archive_selection("duckhead", {
+                    "day": "2026-12-20",
+                    "rows": [{"code": "600001", "name": "甲", "price": 10.0, "score": 78.0, "patterns": ["阳包阴"]}],
+                })
+                saved = sb._load_json(tmp_path / "duckhead" / "2026-12-20.json", {})
                 self.assertEqual([i["code"] for i in saved["items"]], ["600001", "600002"])
 
-                # 2. Same day is append-only (dropped stock remains, newly added stock is appended)
+                # 2. Same day is append-only (dropped stock remains, newly added >= 70 stock is appended)
                 today = datetime.now(CHINA_TIME).date().isoformat()
-                sb.archive_selection("stocks", {
+                sb.archive_selection("duckhead", {
                     "day": today,
-                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "patterns": ["阳包阴"]},
-                                 {"code": "600002", "name": "乙", "price": 20.0, "patterns": ["老鸭头"]}],
+                    "rows": [{"code": "600001", "name": "甲", "price": 10.0, "score": 80.0, "patterns": ["阳包阴"]},
+                             {"code": "600002", "name": "乙", "price": 20.0, "score": 75.0, "patterns": ["老鸭头"]}],
                 })
-                sb.archive_selection("stocks", {
+                sb.archive_selection("duckhead", {
                     "day": today,
-                    "selected": [{"code": "600003", "name": "丙", "price": 30.0, "patterns": ["W底"]}],
+                    "rows": [{"code": "600003", "name": "丙", "price": 30.0, "score": 71.0, "patterns": ["W底"]},
+                             {"code": "600004", "name": "丁", "price": 12.0, "score": 69.5, "patterns": ["W底"]}],
                 })
-                saved_today = sb._load_json(tmp_path / "stocks" / f"{today}.json", {})
+                saved_today = sb._load_json(tmp_path / "duckhead" / f"{today}.json", {})
                 self.assertEqual([i["code"] for i in saved_today["items"]], ["600001", "600002", "600003"])
 
     def test_high_gain_macd_warning(self):
@@ -926,6 +934,47 @@ class StockScreenTest(unittest.TestCase):
         high_vt = dict(good_vt, ret10=18.5)
         combos3, _ = tfs._evaluate_factor_combos(base_item, 0.12, 0.30, good_f5, high_vt)
         self.assertNotIn("底部吸筹缓放量", combos3)
+
+    def test_duckhead_excludes_only_deep_drop(self):
+        self.assertTrue(duckhead_screen._is_only_deep_drop(["超跌远离套牢"]))
+        self.assertFalse(duckhead_screen._is_only_deep_drop(["超跌远离套牢", "低位试盘消化"]))
+        self.assertFalse(duckhead_screen._is_only_deep_drop(["老鸭头"]))
+        self.assertFalse(duckhead_screen._is_only_deep_drop([]))
+
+    def test_hk_one_year_unlock_risk(self):
+        today = date(2026, 12, 31)
+        self.assertEqual(stock_risks.hk_unlock_date("2026-01-02"), date(2027, 1, 2))
+        self.assertEqual(stock_risks.hk_unlock_date("20240229"), date(2025, 2, 28))
+        res = stock_risks.screen_hk_risks(
+            {"06082.HK": "壁仞科技", "03317.HK": "迅策", "06809.HK": "澜起科技"},
+            today,
+            list_dates={"06082.HK": "2026-01-02", "03317.HK": "2025-12-30", "06809.HK": "2026-02-09"},
+        )
+        self.assertEqual([r["kind"] for r in res["06082.HK"]], ["港股周年解禁"])
+        self.assertEqual([r["kind"] for r in res["03317.HK"]], ["港股周年解禁"])
+        self.assertEqual(res["06809.HK"], [])
+
+    def test_my_factor_score(self):
+        # Sweet-spot start (+4% week, +6% month), 3 patterns, hot sector, 180B cap
+        ideal = dict(week=4.0, gain20=6.0, patterns=["底部倍量横盘", "N字前两笔", "量价齐升(未透支)"],
+                     hot_sector=True, hot_sectors=["半导体"], cap=180.0)
+        s_ideal, _ = duckhead_screen.compute_my_score(ideal)
+        self.assertGreaterEqual(s_ideal, 85.0)
+
+        # Overextended rally (+14% week, +18% month) scores much lower than early start
+        over = dict(ideal, week=14.0, gain20=18.0)
+        s_over, _ = duckhead_screen.compute_my_score(over)
+        self.assertLess(s_over, s_ideal - 15.0)
+
+        # Mega-cap (2500B) scores lower than 100-300B sweet-spot
+        mega = dict(ideal, cap=2500.0)
+        s_mega, _ = duckhead_screen.compute_my_score(mega)
+        self.assertLess(s_mega, s_ideal - 10.0)
+
+        # Non-hot sector scores lower than hot sector
+        cold = dict(ideal, hot_sector=False, hot_sectors=[])
+        s_cold, _ = duckhead_screen.compute_my_score(cold)
+        self.assertLess(s_cold, s_ideal - 10.0)
 
 
 if __name__ == "__main__":

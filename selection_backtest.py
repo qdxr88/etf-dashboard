@@ -21,9 +21,9 @@ DUCKHEAD_REPORT = CACHE_ROOT / "duckhead" / "report.json"
 PRICE_CACHE = ARCHIVE_ROOT / "prices.json"
 
 SOURCES = (
-    ("stocks", "Tushare因子"),
-    ("duckhead", "我的因子"),
+    ("duckhead", "我的因子（≥70分）"),
 )
+MIN_BACKTEST_SCORE = 70.0
 TRACK_DAYS = 5
 COMPARE_HISTORY_DAYS = 15
 
@@ -61,6 +61,18 @@ def _clean_float(value, digits=2):
         return None
 
 
+def _score_of(row: dict):
+    sc = _clean_float(row.get("score"), 1)
+    if sc is not None:
+        return sc
+    try:
+        import duckhead_screen
+        sc, _ = duckhead_screen.compute_my_score(row)
+        return sc
+    except Exception:
+        return None
+
+
 def _normalize_row(row: dict) -> dict:
     raw_code = str(row.get("code") or "").strip()
     code = raw_code.zfill(6) if raw_code.isdigit() else raw_code.upper()
@@ -80,23 +92,24 @@ def _normalize_row(row: dict) -> dict:
         "periods": list(row.get("periods") or []),
         "flow": _clean_float(flow, 2),
         "bottom_alert": bool(row.get("bottom_alert", False)),
+        "score": _score_of(row),
     }
 
 
 def archive_selection(source: str, report: dict):
-    """Save a daily snapshot of selected stocks for the given source ('stocks' or 'duckhead').
+    """Save a daily snapshot of selected stocks for 我的因子 (duckhead, score >= 70).
 
     Historical archives are strictly immutable:
     - Any past trading day's existing non-empty archive is never modified or overwritten.
     - On the same trading day, previously archived stocks are never deleted or mutated
       (append-only merge by code), so stocks eliminated later remain in historical records.
     """
-    if source not in ("stocks", "duckhead") or not isinstance(report, dict):
+    if source != "duckhead" or not isinstance(report, dict):
         return None
     day = str(report.get("day") or "").strip()
     if len(day) != 10:
         return None
-    raw_rows = report.get("selected") if source == "stocks" else report.get("rows")
+    raw_rows = report.get("rows")
     if not isinstance(raw_rows, list):
         return None
     target = ARCHIVE_ROOT / source / f"{day}.json"
@@ -111,9 +124,11 @@ def archive_selection(source: str, report: dict):
     items = list(existing_items)
     added = 0
     for row in raw_rows:
-        # Include ALL active pool stocks (both newly triggered and previously retained/watch_only).
+        # Only archive 我的因子 stocks with score >= 70.
         item = _normalize_row(row)
         if not item["code"] or item["code"] in seen:
+            continue
+        if item.get("score") is None or item["score"] < MIN_BACKTEST_SCORE:
             continue
         seen.add(item["code"])
         items.append(item)
@@ -136,10 +151,9 @@ def archive_selection(source: str, report: dict):
 
 
 def sync_latest_reports():
-    """Ensure current live reports for both screeners are archived without mutating past history."""
+    """Ensure current live report for 我的因子 (>= 70 score) is archived without mutating past history."""
     today_iso = datetime.now(CHINA_TIME).date().isoformat()
-    stocks_path = STOCKS_REPORT if STOCKS_REPORT.exists() else LEGACY_STOCKS_REPORT
-    for source, report_path in (("stocks", stocks_path), ("duckhead", DUCKHEAD_REPORT)):
+    for source, report_path in (("duckhead", DUCKHEAD_REPORT),):
         report = _load_json(report_path, {})
         day = str(report.get("day") or "").strip()
         if len(day) != 10:
@@ -432,12 +446,49 @@ def _evaluate_source(source: str, label: str, bars: dict, preview=None) -> dict:
     records = []
     batches = []
 
+    # Build lookup of live 我的因子 scores so archives saved before score field existed can be scored accurately
+    live_score_by_day = {}
+    if source == "duckhead":
+        try:
+            import duckhead_screen
+            rep = _load_json(DUCKHEAD_REPORT, {})
+            rep_day = str(rep.get("day") or "")
+            hot_ctx = {}
+            profiles = duckhead_screen.load_profiles()
+            try:
+                import sector_screen
+                hot_ctx = sector_screen.load_hot_sector_context(rep_day)
+            except Exception:
+                pass
+            for r in rep.get("rows") or []:
+                c = str(r.get("code") or "").strip()
+                if not c:
+                    continue
+                if r.get("hot_sector") is None and not c.endswith(".HK") and hot_ctx:
+                    sector_screen.tag_hot_sector(r, hot_ctx, profiles)
+                sc = r.get("score")
+                if sc is None:
+                    sc, _ = duckhead_screen.compute_my_score(r)
+                live_score_by_day[(rep_day, c)] = sc
+        except Exception:
+            pass
+
     for arch in archives:
         day = arch["day"]
         items = arch["items"]
         batch_recs = []
         for item in items:
             code = item["code"]
+            if source == "duckhead":
+                item_score = _clean_float(item.get("score"), 1)
+                if item_score is None:
+                    item_score = live_score_by_day.get((day, code))
+                if item_score is None:
+                    item_score = _score_of(item)
+                if item_score is None or item_score < MIN_BACKTEST_SCORE:
+                    continue
+            else:
+                item_score = _clean_float(item.get("score"), 1)
             series = bars.get(code) or {}
             # Use the same price series for T0 and T+1..T+5 so adjustment factors align.
             base_bar = series.get(day)
@@ -496,6 +547,7 @@ def _evaluate_source(source: str, label: str, bars: dict, preview=None) -> dict:
                 "code": code,
                 "name": item["name"],
                 "industry": item["industry"],
+                "score": item_score,
                 "cap": item["cap"],
                 "percentile": item["percentile"],
                 "patterns": item["patterns"],
@@ -520,6 +572,8 @@ def _evaluate_source(source: str, label: str, bars: dict, preview=None) -> dict:
             batch_recs.append(rec)
             records.append(rec)
 
+        if not batch_recs:
+            continue
         max_tracked = max((r["days_tracked"] for r in batch_recs), default=0)
         batch_horizons = {f"d{k}": _horizon_stats([r[f"d{k}"] for r in batch_recs]) for k in range(1, TRACK_DAYS + 1)}
         day_ret_stats = _horizon_stats([r["day_ret"] for r in batch_recs])
@@ -609,9 +663,21 @@ def snapshot(force: bool = False) -> dict:
     preview = _load_json(ARCHIVE_ROOT / 'preview.json', {})
     if preview:
         preview['base'] = previous_weekday(date.fromisoformat(preview['day'])).isoformat()
-    stocks_eval = _evaluate_source("stocks", "Tushare因子", bars, preview)
-    duck_eval = _evaluate_source("duckhead", "我的因子", bars, preview)
-    compare_days = sorted(set(stocks_eval["days"]) | set(duck_eval["days"]), reverse=True)[:COMPARE_HISTORY_DAYS]
+    empty_horizons = {f"d{k}": _horizon_stats([]) for k in range(1, TRACK_DAYS + 1)}
+    stocks_eval = {
+        "source": "stocks",
+        "label": "Tushare因子",
+        "days": [],
+        "batches": [],
+        "summary": {
+            "total_days": 0, "total_picks": 0, "unique_codes": 0, "tracked_picks": 0,
+            "horizons": empty_horizons, "max_gain_avg": None, "max_dd_avg": None,
+        },
+        "patterns": [],
+        "records": [],
+    }
+    duck_eval = _evaluate_source("duckhead", "我的因子（≥70分）", bars, preview)
+    compare_days = sorted(set(duck_eval["days"]), reverse=True)[:COMPARE_HISTORY_DAYS]
     return {
         "preview_day": preview.get('day'),
         "compare_days": compare_days,

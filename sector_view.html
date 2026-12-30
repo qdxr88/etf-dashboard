@@ -447,16 +447,18 @@
 
   function updatePatternOptions() {
     const prev = patFilter.value;
-    const set = new Set();
+    const counts = new Map();
     for (const r of rows) {
-      for (const p of (r.patterns?.length ? r.patterns : r.entry_patterns || [])) set.add(p);
+      const pats = r.patterns?.length ? r.patterns : (r.entry_patterns || []);
+      for (const p of new Set(pats)) counts.set(p, (counts.get(p) || 0) + 1);
     }
-    const opts = ['<option value="">全部形态条件</option>'];
-    for (const p of [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
-      opts.push(`<option value="${p}">${p}</option>`);
+    const sorted = [...counts.keys()].sort((a, b) => (counts.get(b) - counts.get(a)) || a.localeCompare(b, 'zh-CN'));
+    const opts = [`<option value="">全部形态条件 (${rows.length})</option>`];
+    for (const p of sorted) {
+      opts.push(`<option value="${p}">${p} (${counts.get(p)})</option>`);
     }
     patFilter.innerHTML = opts.join('');
-    if (set.has(prev)) patFilter.value = prev;
+    if (counts.has(prev)) patFilter.value = prev;
   }
 
   function load(force = false) {
