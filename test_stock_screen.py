@@ -260,11 +260,13 @@ class StockScreenTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             with patch.object(sb, "ARCHIVE_ROOT", tmp_path):
-                # 0. Non-duckhead sources and duckhead stocks with score < 70 are excluded from backtest
-                self.assertIsNone(sb.archive_selection("stocks", {
+                # 0. Tushare因子 (stocks) is archived normally; 我的因子 (duckhead) only archives score >= 70
+                sb.archive_selection("stocks", {
                     "day": "2026-12-20",
-                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "score": 90.0, "patterns": ["阳包阴"]}],
-                }))
+                    "selected": [{"code": "600001", "name": "甲", "price": 10.0, "patterns": ["阳包阴"]}],
+                })
+                saved_s = sb._load_json(tmp_path / "stocks" / "2026-12-20.json", {})
+                self.assertEqual([i["code"] for i in saved_s["items"]], ["600001"])
 
                 # 1. Past trading day is frozen once archived (only score >= 70 enters, cannot drop/alter)
                 sb.archive_selection("duckhead", {

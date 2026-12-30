@@ -21,6 +21,7 @@ DUCKHEAD_REPORT = CACHE_ROOT / "duckhead" / "report.json"
 PRICE_CACHE = ARCHIVE_ROOT / "prices.json"
 
 SOURCES = (
+    ("stocks", "Tushare因子"),
     ("duckhead", "我的因子（≥70分）"),
 )
 MIN_BACKTEST_SCORE = 70.0
@@ -97,19 +98,19 @@ def _normalize_row(row: dict) -> dict:
 
 
 def archive_selection(source: str, report: dict):
-    """Save a daily snapshot of selected stocks for 我的因子 (duckhead, score >= 70).
+    """Save a daily snapshot of selected stocks for Tushare因子 ('stocks') or 我的因子 ('duckhead', score >= 70).
 
     Historical archives are strictly immutable:
     - Any past trading day's existing non-empty archive is never modified or overwritten.
     - On the same trading day, previously archived stocks are never deleted or mutated
       (append-only merge by code), so stocks eliminated later remain in historical records.
     """
-    if source != "duckhead" or not isinstance(report, dict):
+    if source not in ("stocks", "duckhead") or not isinstance(report, dict):
         return None
     day = str(report.get("day") or "").strip()
     if len(day) != 10:
         return None
-    raw_rows = report.get("rows")
+    raw_rows = report.get("selected") if source == "stocks" else report.get("rows")
     if not isinstance(raw_rows, list):
         return None
     target = ARCHIVE_ROOT / source / f"{day}.json"
@@ -124,11 +125,10 @@ def archive_selection(source: str, report: dict):
     items = list(existing_items)
     added = 0
     for row in raw_rows:
-        # Only archive 我的因子 stocks with score >= 70.
         item = _normalize_row(row)
         if not item["code"] or item["code"] in seen:
             continue
-        if item.get("score") is None or item["score"] < MIN_BACKTEST_SCORE:
+        if source == "duckhead" and (item.get("score") is None or item["score"] < MIN_BACKTEST_SCORE):
             continue
         seen.add(item["code"])
         items.append(item)
@@ -151,9 +151,10 @@ def archive_selection(source: str, report: dict):
 
 
 def sync_latest_reports():
-    """Ensure current live report for 我的因子 (>= 70 score) is archived without mutating past history."""
+    """Ensure current live reports for Tushare因子 and 我的因子 (>= 70 score) are archived without mutating past history."""
     today_iso = datetime.now(CHINA_TIME).date().isoformat()
-    for source, report_path in (("duckhead", DUCKHEAD_REPORT),):
+    stocks_path = STOCKS_REPORT if STOCKS_REPORT.exists() else LEGACY_STOCKS_REPORT
+    for source, report_path in (("stocks", stocks_path), ("duckhead", DUCKHEAD_REPORT)):
         report = _load_json(report_path, {})
         day = str(report.get("day") or "").strip()
         if len(day) != 10:
@@ -663,21 +664,9 @@ def snapshot(force: bool = False) -> dict:
     preview = _load_json(ARCHIVE_ROOT / 'preview.json', {})
     if preview:
         preview['base'] = previous_weekday(date.fromisoformat(preview['day'])).isoformat()
-    empty_horizons = {f"d{k}": _horizon_stats([]) for k in range(1, TRACK_DAYS + 1)}
-    stocks_eval = {
-        "source": "stocks",
-        "label": "Tushare因子",
-        "days": [],
-        "batches": [],
-        "summary": {
-            "total_days": 0, "total_picks": 0, "unique_codes": 0, "tracked_picks": 0,
-            "horizons": empty_horizons, "max_gain_avg": None, "max_dd_avg": None,
-        },
-        "patterns": [],
-        "records": [],
-    }
+    stocks_eval = _evaluate_source("stocks", "Tushare因子", bars, preview)
     duck_eval = _evaluate_source("duckhead", "我的因子（≥70分）", bars, preview)
-    compare_days = sorted(set(duck_eval["days"]), reverse=True)[:COMPARE_HISTORY_DAYS]
+    compare_days = sorted(set(stocks_eval["days"]) | set(duck_eval["days"]), reverse=True)[:COMPARE_HISTORY_DAYS]
     return {
         "preview_day": preview.get('day'),
         "compare_days": compare_days,
