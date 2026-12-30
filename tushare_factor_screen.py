@@ -14,7 +14,7 @@ import stock_risks
 from etf_analysis import CHINA_TIME
 
 ROOT = Path(__file__).resolve().parent
-CACHE = ROOT / ".sx-cache" / "tushare_factors"
+CACHE = ROOT / ".tushare-cache" / "tushare_factors"
 VAL_CACHE_DIR = CACHE / "val_history"
 REPORT = CACHE / "report.json"
 
@@ -97,7 +97,7 @@ def _ts_records(api_name, params, fields=""):
 
 
 def _load_stock_basic():
-    sb_path = ROOT / ".sx-cache" / "tushare_funds" / "stock_basic_.json"
+    sb_path = ROOT / ".tushare-cache" / "tushare_funds" / "stock_basic_.json"
     cached = _load(sb_path, {})
     if isinstance(cached, dict) and len(cached) >= 4000:
         return {

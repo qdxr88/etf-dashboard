@@ -19,7 +19,7 @@ URL = "http://" + HOST
 busy = Lock()
 failed = False
 daily_mode = "--daily" in sys.argv or not market_mcp.configured()
-ARCHIVE = ROOT / ".sx-cache" / "closing"
+ARCHIVE = ROOT / ".tushare-cache" / "closing"
 
 
 def coverage(page):

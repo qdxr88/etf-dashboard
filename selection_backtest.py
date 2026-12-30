@@ -13,7 +13,7 @@ import sxfeed
 from etf_analysis import CHINA_TIME, tencent_daily
 
 ROOT = Path(__file__).resolve().parent
-CACHE_ROOT = ROOT / ".sx-cache"
+CACHE_ROOT = ROOT / ".tushare-cache"
 ARCHIVE_ROOT = CACHE_ROOT / "backtest"
 STOCKS_REPORT = CACHE_ROOT / "tushare_factors" / "report.json"
 LEGACY_STOCKS_REPORT = CACHE_ROOT / "stocks" / "screen.json"

@@ -9,7 +9,7 @@ import etf_analysis as e
 import market_mcp
 
 ROOT = Path(__file__).resolve().parent
-CACHE = ROOT / ".sx-cache"
+CACHE = ROOT / ".tushare-cache"
 _DIRECT = requests.Session()
 _DIRECT.trust_env = False
 

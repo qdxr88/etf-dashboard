@@ -35,7 +35,7 @@ from stock_screen import (
 )
 
 ROOT = Path(__file__).resolve().parent
-CACHE = ROOT / ".sx-cache" / "duckhead"
+CACHE = ROOT / ".tushare-cache" / "duckhead"
 BARS_DIR = CACHE / "bars"
 UNIVERSE_CACHE = CACHE / "universe.json"
 HK_UNIVERSE_CACHE = CACHE / "hk_universe.json"

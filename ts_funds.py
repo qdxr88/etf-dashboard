@@ -7,7 +7,7 @@ from statistics import mean
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT=Path(__file__).resolve().parent
-CACHE=ROOT/'.sx-cache'/'tushare_funds'
+CACHE=ROOT/'.tushare-cache'/'tushare_funds'
 KEYS=('buy1','main1','buy3','main3')
 FIELDS=['ts_code','trade_date','net_mf_amount']+[f'buy_{k}_amount' for k in ('sm','md','lg','elg')]+['sell_lg_amount','sell_elg_amount']
 
@@ -220,7 +220,7 @@ def assess(r):
 
 
 def historical(code,days,bars):
-    bases=[CACHE/'history',ROOT/'.sx-cache/stocks'/datetime.strptime(days[1],'%Y%m%d').date().isoformat()/'tencent',ROOT/'.sx-cache/duckhead/bars']
+    bases=[CACHE/'history',ROOT/'.tushare-cache/stocks'/datetime.strptime(days[1],'%Y%m%d').date().isoformat()/'tencent',ROOT/'.tushare-cache/duckhead/bars']
     for base in bases:
         path=base/(code+'.json')
         if not path.exists():continue

@@ -1,7 +1,7 @@
 ﻿import pandas as pd
 import numpy as np
 from pathlib import Path
-folder=Path('.sx-cache/20261224')
+folder=Path('.tushare-cache/20261224')
 df=pd.read_csv(folder/'divergence_events.csv',index_col=0)
 rng=np.random.default_rng(2026)
 dates=df.index.unique()

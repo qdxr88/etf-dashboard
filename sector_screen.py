@@ -23,7 +23,7 @@ from stock_screen import (
 )
 
 ROOT = Path(__file__).resolve().parent
-CACHE_DIR = ROOT / ".sx-cache" / "sectors"
+CACHE_DIR = ROOT / ".tushare-cache" / "sectors"
 BARS_DIR = CACHE_DIR / "bars"
 VAL_DIR = CACHE_DIR / "valuations"
 CONCEPT_VAL_HIST = CACHE_DIR / "concept_val_history.json"
@@ -738,7 +738,7 @@ def load_hot_sector_context(day_str=""):
             seen.add(key)
             target.append(n)
 
-    # 1. Local Sector Tracker report (.sx-cache/sectors/report.json)
+    # 1. Local Sector Tracker report (.tushare-cache/sectors/report.json)
     if REPORT.exists():
         try:
             rep = json.loads(REPORT.read_bytes())
@@ -851,7 +851,7 @@ def _cached_survey_counts():
 
 def _load_stock_industry_map():
     ind_map = {}
-    sb = ROOT / ".sx-cache" / "tushare_funds" / "stock_basic_.json"
+    sb = ROOT / ".tushare-cache" / "tushare_funds" / "stock_basic_.json"
     if sb.exists():
         try:
             raw = json.loads(sb.read_bytes())
@@ -867,8 +867,8 @@ def _load_stock_industry_map():
 def _load_pool_tags():
     tags = {}
     for label, p, key in (
-        ("Tushare因子", ROOT / ".sx-cache" / "tushare_factors" / "report.json", "selected"),
-        ("我的因子", ROOT / ".sx-cache" / "duckhead" / "report.json", "rows"),
+        ("Tushare因子", ROOT / ".tushare-cache" / "tushare_factors" / "report.json", "selected"),
+        ("我的因子", ROOT / ".tushare-cache" / "duckhead" / "report.json", "rows"),
     ):
         if p.exists():
             try:
@@ -1032,7 +1032,7 @@ def fetch_inst_surveys(days=30, force=False, start_month="", end_month=""):
 
 def _attach_survey_percentiles(rows):
     """Compute 2-year price percentile for each surveyed stock using local duckhead 2y bars + live quotes."""
-    duck_bars = ROOT / ".sx-cache" / "duckhead" / "bars"
+    duck_bars = ROOT / ".tushare-cache" / "duckhead" / "bars"
     live_quotes = {}
     try:
         import duckhead_screen
@@ -1073,7 +1073,7 @@ def fetch_stock_kline180(code):
     code = str(code or "").strip()
     if not code:
         return dict(code="", kline=[])
-    p = ROOT / ".sx-cache" / "duckhead" / "bars" / f"{code}.json"
+    p = ROOT / ".tushare-cache" / "duckhead" / "bars" / f"{code}.json"
     bars, vol = [], {}
     if p.exists():
         try:

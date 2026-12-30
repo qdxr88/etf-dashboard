@@ -23,7 +23,7 @@ from divergence import divergence
 from etf_analysis import CHINA_TIME, macd_lines, tencent_daily
 
 ROOT = Path(__file__).resolve().parent
-CACHE = ROOT / ".sx-cache" / "stocks"
+CACHE = ROOT / ".tushare-cache" / "stocks"
 REPORT = CACHE / "screen.json"
 POOL = CACHE / "pool.json"
 PROFILE_CACHE = CACHE / "profiles.json"
@@ -1131,8 +1131,8 @@ def _attach_kline60(selected, day_str=""):
     """Ensure every selected stock has its latest 60-day K-line bars for hover chart."""
     if not selected:
         return
-    ts_hist = ROOT / ".sx-cache" / "tushare_funds" / "history"
-    duck_bars = ROOT / ".sx-cache" / "duckhead" / "bars"
+    ts_hist = ROOT / ".tushare-cache" / "tushare_funds" / "history"
+    duck_bars = ROOT / ".tushare-cache" / "duckhead" / "bars"
     stock_dirs = [p for p in (CACHE / day_str / "tencent", CACHE / day_str / "sxdata") if p.exists()] if day_str else []
     for row in selected:
         code = row.get("code")

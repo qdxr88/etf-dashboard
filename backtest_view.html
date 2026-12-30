@@ -59,7 +59,7 @@
 <header>
 <div>
 <h1>选妃 5 日回测</h1>
-<p>自动归档每日两个选妃界面的入选标的至本地 <code>.sx-cache/backtest/</code>，独立追踪选入后 T+1 至 T+5 交易日表现</p>
+<p>自动归档每日两个选妃界面的入选标的至本地 <code>.tushare-cache/backtest/</code>，独立追踪选入后 T+1 至 T+5 交易日表现</p>
 </div>
 <button type="button" id="bt-refresh">↻ 刷新 5 日跟踪行情</button>
 </header>
@@ -160,7 +160,7 @@
 
 <details style="margin-top:16px">
 <summary>回测口径与本地存档说明</summary>
-<p><b>每日全池自动保存（含新入选 + 留池观察，历史不可篡改）</b>　每次运行「Tushare因子」或「我的因子」完成后，系统会自动把当日池内**全部标的**（含当日新触发标的 + 之前入选仍在观察池中的标的）保存到本地 <code>.sx-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.sx-cache/backtest/duckhead/YYYY-MM-DD.json</code>，并自动记录每只标的的<b>当日涨跌幅</b>以及后续 T+1 ~ T+5 收益。</p>
+<p><b>每日全池自动保存（含新入选 + 留池观察，历史不可篡改）</b>　每次运行「Tushare因子」或「我的因子」完成后，系统会自动把当日池内**全部标的**（含当日新触发标的 + 之前入选仍在观察池中的标的）保存到本地 <code>.tushare-cache/backtest/stocks/YYYY-MM-DD.json</code> 与 <code>.tushare-cache/backtest/duckhead/YYYY-MM-DD.json</code>，并自动记录每只标的的<b>当日涨跌幅</b>以及后续 T+1 ~ T+5 收益。</p>
 <p><b>5 日收益计算</b>　以选入日（T0）前复权收盘价为基准，分别计算后续第 1 至第 5 个交易日（T+1 ~ T+5）收盘累计涨跌幅；<b>5日最高</b>为 T+1~T+5 期间盘中最高价相对选入日收盘的最大浮盈，<b>5日最大回撤</b>为期间盘中最低价相对选入日收盘的最大跌幅。胜率为对应交易日收益 &gt; 0% 的标的占比。</p>
 </details>
 

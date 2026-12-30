@@ -7,7 +7,7 @@ from pathlib import Path
 
 import requests
 
-ROOT = Path(__file__).resolve().parent / ".sx-cache" / "stocks" / "flow"
+ROOT = Path(__file__).resolve().parent / ".tushare-cache" / "stocks" / "flow"
 progress = ""
 progress_pct = 0.0
 RANK_LIMIT = 500

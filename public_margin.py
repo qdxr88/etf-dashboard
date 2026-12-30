@@ -54,7 +54,7 @@ def summarize(records, shares):
 
 
 def margin_summary(day, codes):
-    folder = Path(__file__).resolve().parent / ".sx-cache" / day.strftime("%Y%m%d")
+    folder = Path(__file__).resolve().parent / ".tushare-cache" / day.strftime("%Y%m%d")
     folder.mkdir(parents=True, exist_ok=True)
     cache = folder / "public_margin.json"
     old = json.loads(cache.read_text(encoding="utf8")) if cache.exists() else {}

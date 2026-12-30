@@ -10,7 +10,7 @@ from pathlib import Path
 
 import requests
 
-ROOT = Path(__file__).resolve().parent / ".sx-cache" / "stocks" / "notices"
+ROOT = Path(__file__).resolve().parent / ".tushare-cache" / "stocks" / "notices"
 INDEX = "https://np-anotice-stock.eastmoney.com/api/security/ann"
 INDEX_VERSION = 3
 WATCH = re.compile(
