@@ -102,10 +102,11 @@ def scheduled(now, first=False):
     return in_trading_session(now) and now.minute in (0, 30)
 
 
-def refresh():
+def refresh(manual=False):
     global failed
     start = datetime.now(CHINA_TIME)
-    if not refresh_window(start):
+    in_window = refresh_window(start)
+    if not manual and not in_window:
         return
     failed = True
     md = ROOT / f".report-{uuid4().hex}.md"
@@ -113,7 +114,9 @@ def refresh():
     try:
         source = "mcp" if market_mcp.configured() else "tencent"
         cmd = [sys.executable, "etf_analysis.py", "--source", source, "--no-ai",
-               "--require-current", "--output", str(md), "--html", str(html)]
+               "--output", str(md), "--html", str(html)]
+        if in_window:
+            cmd.append("--require-current")
         try:
             subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
         except subprocess.CalledProcessError as exc:
@@ -123,10 +126,17 @@ def refresh():
                 subprocess.run(cmd, cwd=ROOT, check=True, timeout=1200, stdout=subprocess.DEVNULL)
             else:
                 raise
-        if datetime.now(CHINA_TIME).date() != start.date():
+        if in_window and datetime.now(CHINA_TIME).date() != start.date():
             return
-        if start.hour >= 15:
-            save_close(html, start.date().isoformat())
+        new_day, new_count, _ = coverage(html)
+        cur = active_page()
+        old_day, old_count, _ = coverage(cur) if cur.is_file() else ("", 0, set())
+        if not new_day or new_count == 0 or new_day < old_day or (new_day == old_day and new_count < old_count):
+            print("新行情不如最近交易日完整，保留最近交易日数据", flush=True)
+            failed = False
+            return
+        if start.hour >= 15 or not in_window:
+            save_close(html, new_day)
         for report in (md, html):
             report.replace(ROOT / ("etf_report" + report.suffix))
     except subprocess.CalledProcessError as exc:
@@ -344,11 +354,11 @@ class Dashboard(BaseHTTPRequestHandler):
                              '<a href="/">返回实时看板</a>'.encode(), content)
             content = content.replace(b'id="refreshStatus">', 'id="refreshStatus">收盘存档 · '.encode())
             content = content.replace(b"refreshButton.onclick =", b"if (refreshButton) refreshButton.onclick =")
-        # Also support saved reports generated before the closed state was added.
-        content = content.replace(b"refreshButton.disabled = state === 'busy';",
-                                  b"refreshButton.disabled = state === 'busy' || state === 'closed';")
+        # Keep refresh button clickable even when market is closed (only disable while busy).
+        content = content.replace(b"refreshButton.disabled = state === 'busy' || state === 'closed';",
+                                  b"refreshButton.disabled = state === 'busy';")
         content = content.replace(b"state === 'error' ?",
-                                  "state === 'closed' ? '休市保留上次行情 · 工作日 09:15 起检查更新' : state === 'error' ?".encode())
+                                  "state === 'closed' ? '休市 · 已保留最近交易日数据（可手动刷新）' : state === 'error' ?".encode())
         if daily_mode:
             for label in ("交易时段每分钟更新", "日线缓存 · 手动刷新"):
                 content = content.replace(label.encode(), "行情检查 · 交易时段每 15 分钟检查".encode())
@@ -399,12 +409,10 @@ class Dashboard(BaseHTTPRequestHandler):
             )
         if not self.allowed() or self.headers.get("X-ETF-Refresh") != "1":
             return self.send_error(403)
-        if not refresh_window(datetime.now(CHINA_TIME)):
-            return self.reply(204)
         if not busy.acquire(False):
             return self.reply(409)
         try:
-            refresh()
+            refresh(manual=True)
         except (OSError, subprocess.SubprocessError) as error:
             print(error, flush=True)
             return self.reply(502)

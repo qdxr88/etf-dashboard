@@ -516,9 +516,12 @@ def intraday_analysis(code, cutoff, now, adjustments, daily, bars=None):
             series = pd.concat(completed).sort_index() if completed else pd.Series(dtype=float)
             if len(series) < 35 and f"m{period}" in bar_attrs:
                 fb = bar_attrs[f"m{period}"]
-                fb = fb[fb.index <= now.replace(tzinfo=None)]
-                if len(fb) > len(series):
-                    series = fb
+                if isinstance(fb, list):
+                    fb = pd.Series([v for _, v in fb], index=pd.to_datetime([t for t, _ in fb]), dtype=float)
+                if isinstance(fb, pd.Series) and not fb.empty:
+                    fb = fb[fb.index <= now.replace(tzinfo=None)].sort_index()
+                    if len(fb) > len(series):
+                        series = fb
             signals.append(macd_cross(series))
         return tuple(signals), reversal
     except (ValueError, KeyError, OSError):
@@ -1528,7 +1531,7 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
                     raise ValueError(result)
             elif args.source in ("mcp","sxdata"):
                 result = metrics(adjusted_daily[code], cutoff, quotes.get(code))
-                if code not in quotes and result["行情日期"] != str(cutoff):
+                if args.require_current and code not in quotes and result["行情日期"] != str(cutoff):
                     result["1日涨跌%"] = None
             elif args.source == "tencent":
                 if code not in adjusted_daily:
@@ -1550,8 +1553,8 @@ def run_report(args, parser, *, history_cache=None, alerted=None):
         print("当日行情尚未齐全，保留上一份报告", flush=True)
         return 2
 
-    if args.source == "tencent" and rows and not args.as_of:
-        # Use one observed trading date across rankings, volume and intraday signals.
+    if rows and not args.as_of:
+        # Use one observed trading date across rankings, volume and intraday signals (incl. holidays/closed hours).
         cutoff = date.fromisoformat(max(row["行情日期"] for row in rows))
 
     macd_alerts, reversals = intraday_report_data(
