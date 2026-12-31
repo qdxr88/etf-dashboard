@@ -1,0 +1,24 @@
+    <select id="__PANEL__-flow-filter" aria-label="按资金流筛选">
+      <option value="">全部资金流</option>
+      <optgroup label="短期净额">
+        <option value="f1">当日净流入</option>
+        <option value="f3">3日累计净流入</option>
+        <option value="both">当日和3日累计均净流入</option>
+      </optgroup>
+      <optgroup label="近5日累计">
+        <option value="in5">5日累计净流入</option>
+        <option value="out5">5日累计净流出</option>
+        <option value="large5">5日大单+特大单净流入</option>
+      </optgroup>
+      <optgroup label="流入持续性与转向">
+        <option value="most">近5日至少3日净流入</option>
+        <option value="streak">最近3日连续净流入</option>
+        <option value="turn">当日由净流出转净流入</option>
+      </optgroup>
+    </select>
+    <select id="__PANEL__-val-filter" aria-label="按估值历史分位筛选">
+      <option value="">全部估值分位</option>
+      <option value="pe30">PE 低分位 (≤30%)</option>
+      <option value="ps30">PS 低分位 (≤30%)</option>
+      <option value="pb30">PB 低分位 (≤30%)</option>
+    </select>

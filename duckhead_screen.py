@@ -12,10 +12,11 @@ import pandas as pd
 import requests
 
 import stock_risks
+import duckhead_metrics
 import sxfeed
 import ts_funds
 from etf_analysis import CHINA_TIME, tencent_daily
-from stock_patterns import DEEP_DROP_SPACE, VOL_PRICE_HEALTHY, should_retain_watch, watch_pool_limit
+from stock_patterns import VOL_PRICE_HEALTHY, should_retain_watch, watch_pool_limit
 from stock_screen import (
     apply_selection,
     check_turnover,
@@ -78,7 +79,8 @@ def load_pool():
         try:
             data = json.loads(POOL.read_text(encoding="utf8"))
             if isinstance(data, dict):
-                return data
+                return {code: info for code, info in data.items()
+                        if has_multiple_patterns(info.get("entry_patterns"))}
         except (ValueError, OSError):
             pass
     if REPORT.exists():
@@ -95,7 +97,7 @@ def load_pool():
                     watch_limit=r.get("watch_limit") or watch_pool_limit(r.get("patterns")),
                 )
                 for r in report.get("rows", [])
-                if r.get("code")
+                if r.get("code") and eligible_patterns(r)
             }
         except (ValueError, OSError):
             pass
@@ -433,10 +435,19 @@ def make_kline15(bars, volume):
     return make_kline(bars, volume, 15)
 
 
-def _is_only_deep_drop(patterns):
-    """Return True when a stock ONLY matches 超跌远离套牢 without any other pattern."""
-    pats = [p for p in (patterns or []) if p]
-    return len(pats) == 1 and pats[0] == DEEP_DROP_SPACE
+def has_multiple_patterns(patterns):
+    return len({p.strip() for p in patterns or [] if p and p.strip()}) >= 2
+
+
+def eligible_patterns(row):
+    """Only watch rows without a new signal may rely on their entry patterns."""
+    patterns = row.get("patterns")
+    if row.get("watch_only"):
+        if not has_multiple_patterns(row.get("entry_patterns")):
+            return False
+        if not patterns:
+            return True
+    return has_multiple_patterns(patterns)
 
 
 def compute_my_score(row):
@@ -524,7 +535,7 @@ def evaluate_bars(code, name, bars, volume, day_str, *, include_watch=False):
     row = dict(code=code, name=name)
     row.update(signals(bars, volume, code))
     apply_selection(row, day_str)
-    if _is_only_deep_drop(row.get("patterns")):
+    if not has_multiple_patterns(row.get("patterns")):
         row["pick"] = False
     if not row["pick"] and not include_watch:
         return None
@@ -747,6 +758,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             sector_screen.tag_hot_sector(row, hot_ctx, profiles_cache)
         if not _is_hk(code):
             ts_funds.apply_chip_metrics(row, cyq_map.get(code), cyq_day)
+        if not has_multiple_patterns(row.get("patterns")):
+            continue
         apply_selection(row, row.get("date") or day_str)
         if row["pick"]:
             cap_kept.append(row)
@@ -845,6 +858,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
         if code in selected_codes:
             continue
         info = existing_pool[code]
+        if not has_multiple_patterns(row.get("patterns") or info.get("entry_patterns")):
+            continue
         row["risks"] = risk_map.get(code, [])
         probe = dict(row, patterns=list(info.get("entry_patterns") or ["留池观察"]))
         apply_selection(probe, day_str)
@@ -869,7 +884,8 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
 
     # Suspensions or missing bars are not technical exits: keep previous row marked stale.
     for code in sorted(existing_pool):
-        if code not in reviewed_codes and code not in selected_codes and code in previous_rows:
+        if (code not in reviewed_codes and code not in selected_codes and code in previous_rows
+                and eligible_patterns(previous_rows[code])):
             selected.append(dict(previous_rows[code], stale=True, retained=True, watch_only=True))
 
     # 4. Enrich industry for surviving selected A-share stocks
@@ -1172,9 +1188,9 @@ def build(overwrite=True):
         )
         day_str = str(day)
 
-    if not total or scanned<.9*total or not selected:
+    if not total or scanned < .9 * total:
         raise ValueError("Incomplete scan, old report retained")
-    save_pool(selected, day_str)
+    selected = [row for row in selected if eligible_patterns(row)]
     report = dict(
         day=day_str,
         universe=total,
@@ -1189,7 +1205,16 @@ def build(overwrite=True):
         provider=selected[0].get("source") if relay else None,
         updated=datetime.now(CHINA_TIME).strftime("%Y-%m-%d %H:%M"),
     )
+    _set_progress("正在排除五日资金持续流出的股票…", total, total, len(selected))
+    duckhead_metrics.screen_outflows(report, fetch=True)
+    save_pool(report["rows"], day_str)
     save(REPORT, report)
+    _set_progress("正在补充 A 股估值分位…", total, total, len(report["rows"]))
+    try:
+        duckhead_metrics.populate(report)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        # Supplementary columns must never invalidate the completed scan.
+        pass
     try:
         import selection_backtest
         selection_backtest.archive_selection("duckhead", report)
@@ -1218,8 +1243,9 @@ def snapshot(force=False):
         report["rows"] = [
             r for r in report["rows"]
             if not is_st(r.get("name"))
-            and not _is_only_deep_drop(r.get("patterns") or r.get("entry_patterns"))
+            and eligible_patterns(r)
         ]
+        report["retained_count"] = sum(bool(r.get("retained")) for r in report["rows"])
         for r in report["rows"]:
             if not r.get("kline60") or len(r["kline60"]) < 180:
                 fname = ("hk_" + r["code"][:-3] + ".json") if _is_hk(r["code"]) else (r["code"] + ".json")
@@ -1232,6 +1258,7 @@ def snapshot(force=False):
                     except (OSError, ValueError):
                         pass
         patch_live_kline60(report["rows"])
+        duckhead_metrics.attach(report)
     codes = dict.fromkeys(r["code"] for r in report.get("rows", []) if not _is_hk(r["code"]))
     profiles = load_profiles()
     if report.get("rows"):

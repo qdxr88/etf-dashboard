@@ -1,0 +1,30 @@
+:is(#duckhead-view,#stocks-view) .table-wrap{max-height:68vh;overflow:auto}
+:is(#duckhead-view,#stocks-view) table{width:100%;min-width:1080px;font-size:13.5px}
+:is(#duckhead-view,#stocks-view) :is(td,th){padding:9px 10px;white-space:nowrap}
+:is(#duckhead-view,#stocks-view) td{font-variant-numeric:tabular-nums}
+:is(#duckhead-view,#stocks-view) .fac-bars{display:inline-flex;gap:4px;vertical-align:middle;background:linear-gradient(transparent 19px,var(--muted) 19px 20px,transparent 20px)}
+:is(#duckhead-view,#stocks-view) .fac-bars i{position:relative;width:12px;height:39px;cursor:help}
+:is(#duckhead-view,#stocks-view) .fac-bars i::after{content:"";position:absolute;inset-inline:0;height:var(--height);background:currentColor;border-radius:2px}
+:is(#duckhead-view,#stocks-view) .fac-bars .fac-pos::after{bottom:20px}
+:is(#duckhead-view,#stocks-view) .fac-bars .fac-neg::after{top:20px}
+:is(#duckhead-view,#stocks-view) .fac-bars .muted::after{top:18px}
+:is(#duckhead-view,#stocks-view) .fac-bars i:is(:hover,:focus-visible){background:#ffffff18;outline:1px solid #83c9c7;border-radius:3px}
+.factor-flow-tip{position:fixed;z-index:46;pointer-events:none;width:256px;max-width:calc(100vw - 24px);box-sizing:border-box;background:#112029;border:1px solid #46616e;border-radius:12px;padding:12px 14px;box-shadow:0 8px 24px #0006;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.factor-flow-tip div{display:flex;justify-content:space-between;align-items:baseline;gap:8px;line-height:1.9}
+.factor-flow-tip div:first-child{border-bottom:1px solid var(--line);padding-bottom:5px;margin-bottom:5px}
+.factor-flow-tip b{color:var(--accent);font-size:14px}
+:is(#duckhead-view,#stocks-view) th button{white-space:normal;text-align:left}
+:is(#duckhead-view,#stocks-view) th:not([aria-sort]) button::after{content:" ⇅";color:var(--muted)}
+:is(#duckhead-view,#stocks-view) tbody tr:hover td{background:#182e39}
+:is(#duckhead-view,#stocks-view) a.fac-link{color:var(--text);text-decoration:none;border-bottom:1px dashed #73dfc955}
+:is(#duckhead-view,#stocks-view) a.fac-link:hover{color:var(--accent);border-bottom-color:var(--accent)}
+:is(#duckhead-view,#stocks-view) .fac-kbtn{padding:2px 8px;border-radius:6px;border:1px solid #36776e;background:#123232;color:var(--accent);font-size:11.5px;font-weight:600;cursor:help;margin-left:6px}
+:is(#duckhead-view,#stocks-view) .fac-kbtn:hover{background:#1b4947}
+:is(#duckhead-view,#stocks-view) .fac-tags{white-space:normal;min-width:11em;max-width:22em;line-height:1.65}
+:is(#duckhead-view,#stocks-view) .fac-tag{display:inline-block;padding:1px 7px;margin:1px 4px 1px 0;border-radius:999px;font-size:11.5px;border:1px solid #355866;background:#152a34;color:var(--accent)}
+:is(#duckhead-view,#stocks-view) .fac-score{font-weight:700;color:var(--accent)}
+:is(#duckhead-view,#stocks-view) .fac-pos{color:var(--up);font-weight:600}
+:is(#duckhead-view,#stocks-view) .fac-neg{color:var(--down);font-weight:600}
+:is(#duckhead-view,#stocks-view) .fac-low{color:#81dfad;font-weight:600}
+:is(#duckhead-view,#stocks-view) .fac-high{color:#ff9694;font-weight:600}
+:is(#duckhead-view,#stocks-view) .fac-sub{display:block;color:var(--muted);font-size:11px;margin-top:2px}

@@ -1,0 +1,11 @@
+.chip-panel .chip-btn{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;padding:4px 9px;border-radius:7px;font-size:12px;line-height:1.35;background:#142530;border:1px solid #304b5b;color:var(--text);cursor:pointer;text-align:left;font-variant-numeric:tabular-nums}
+.chip-panel .chip-btn:hover{background:#1b3342;border-color:var(--accent)}
+.chip-panel .chip-btn.good{border-color:#2e6b62;color:var(--accent)}
+.chip-panel .chip-btn.risk{border-color:#7a3b3b;background:#26171a;color:var(--up)}
+.chip-panel .chip-btn small{font-size:11px;color:var(--muted);display:block}
+.chip-popover{position:fixed;z-index:42;pointer-events:none;width:min(360px,calc(100vw - 20px));padding:14px 16px;background:#112029;border:1px solid #46616e;border-radius:12px;box-shadow:0 14px 40px #000b;font-size:12.5px;line-height:1.6}
+.chip-popover .cp-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+.chip-popover .cp-head b{color:var(--accent);font-size:14px}
+.chip-popover .cp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin-top:8px;font-variant-numeric:tabular-nums}
+.chip-popover .cp-grid span{color:var(--muted)}
+.chip-popover .cp-zone{margin-top:8px;padding:7px 10px;border-radius:7px;background:#192832;border:1px solid #2c4352}

@@ -82,14 +82,14 @@ def save(path, data):
     tmp.replace(path)
 
 
-def announcements(codes, today):
+def announcements(codes, today, *, fresh=False):
     codes = sorted(set(codes))
     if not codes:
         return {}
     start = today - timedelta(days=180)
     path = ROOT / "index.json"
     cached_items = {}
-    if path.exists():
+    if not fresh and path.exists():
         try:
             cached = json.loads(path.read_bytes())
             if (cached.get("version") == INDEX_VERSION and cached.get("day") == str(today)
@@ -120,14 +120,18 @@ def announcements(codes, today):
                 raise ValueError("Incomplete announcement pages")
             for row in rows:
                 title = row["title"]
-                if not WATCH.search(title):
+                if not WATCH.search(title) and not (fresh and re.search(
+                        r"强制平仓|违约处置|预计亏损|终止上市|重大合同终止|终止重大合同|解除.*合作协议|"
+                        r"重大诉讼|重大仲裁|主要银行账户被冻结|控股股东非经营性资金占用|"
+                        r"否定意见|无法表示意见|减持进展|(?:季度|半年[度]?|年度)报告$", title)):
                     continue
                 for security in row["codes"]:
                     code = security["stock_code"]
                     if code in batch and re.fullmatch(r"AN[0-9]+", row["art_code"]):
                         items[code].append(dict(day=row["notice_date"][:10], title=title, id=row["art_code"]))
         merged = dict(cached_items, **items)
-        save(path, dict(version=INDEX_VERSION, day=str(today), codes=sorted(merged), items=merged))
+        if not fresh:
+            save(path, dict(version=INDEX_VERSION, day=str(today), codes=sorted(merged), items=merged))
     return items
 
 
@@ -244,7 +248,8 @@ def parse_unlock_pct(text):
     return max(values) if values else None
 
 
-def evaluate_stock(code, name, notices, today, fetch_content=content):
+def evaluate_stock(code, name, notices, today, fetch_content=content, *, min_reduction=REDUCTION_MIN_PCT,
+                   all_plans=False):
     """Return a list of active major negative risk dicts for one stock."""
     risks = []
     if name and "ST" in name.upper():
@@ -343,7 +348,7 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
             continue
         if n["day"] <= latest_terminated:
             continue
-        if n["day"] <= latest_red_done and latest_red_done < str(past_window):
+        if n["day"] <= latest_red_done and (all_plans or latest_red_done < str(past_window)):
             continue
         notice_day = date.fromisoformat(n["day"])
         recent_notice = 0 <= (today - notice_day).days <= REDUCTION_HORIZON_DAYS
@@ -358,7 +363,7 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
         if window:
             start, end = window
             if end >= past_window and start <= horizon:
-                if pct is not None and pct < REDUCTION_MIN_PCT - 1e-10:
+                if pct is not None and pct < min_reduction - 1e-10:
                     continue
                 pct_val = pct or 0.0
                 pct_txt = f" {pct_val:g}%" if pct_val > 0 else ""
@@ -371,16 +376,20 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
                     end=str(end),
                     detail=f"减持计划{pct_txt}（{start} 至 {end}）",
                 ))
-                break
+                if not all_plans:
+                    break
         elif recent_notice:
             short = title.split(":", 1)[-1]
+            pct_txt = f"（计划减持 {pct:g}%）" if pct is not None else ""
             risks.append(dict(
                 kind="减持公告",
                 day=n["day"],
                 title=title,
-                detail=f"{n['day']} {short}",
+                pct=pct,
+                detail=f"{n['day']} {short}{pct_txt}",
             ))
-            break
+            if not all_plans:
+                break
     if recent_done and not any(r["kind"] in ("减持公告", "大规模减持") for r in risks):
         n = recent_done[0]
         short = n["title"].split(":", 1)[-1]
@@ -424,7 +433,8 @@ def evaluate_stock(code, name, notices, today, fetch_content=content):
                 pct=pct,
                 detail=detail,
             ))
-            break
+            if not all_plans:
+                break
 
     return risks
 
@@ -445,7 +455,7 @@ def _ts_pro_records(api_name, params, fields=""):
     for attempt in range(2):
         try:
             r = _DIRECT.post(
-                "http://api.tushare.pro",
+                "https://api.tushare.pro",
                 timeout=(5, 18),
                 json=dict(api_name=api_name, token=token, params=params, fields=fields),
             )
@@ -468,10 +478,11 @@ def _fmt_ymd(s):
     return f"{s[:4]}-{s[4:6]}-{s[6:8]}" if len(s) == 8 and s.isdigit() else s
 
 
-def tushare_reductions(today):
-    """Fetch A-share shareholding reductions (stk_holdertrade, DE, total >= 0.5%) within +/-30 days."""
+def tushare_reductions(today, *, fetch=None, min_reduction=REDUCTION_MIN_PCT):
+    """Fetch reductions within +/-30 days. Custom queries bypass the shared cache."""
+    shared = fetch is None and min_reduction == REDUCTION_MIN_PCT
     cache_path = ROOT / f"ts_reductions_{today.strftime('%Y%m%d')}.json"
-    if cache_path.exists() and time.time() - cache_path.stat().st_mtime < 3 * 3600:
+    if shared and cache_path.exists() and time.time() - cache_path.stat().st_mtime < 3 * 3600:
         try:
             cached = json.loads(cache_path.read_bytes())
             if isinstance(cached, dict) and cached.get("_with_dates_v2"):
@@ -485,16 +496,20 @@ def tushare_reductions(today):
     end = today.strftime("%Y%m%d")
     rows = []
     for offset in range(0, 30000, 3000):
-        batch = _ts_pro_records(
+        batch = (fetch or _ts_pro_records)(
             "stk_holdertrade",
             dict(start_date=start, end_date=end, trade_type="DE", limit=3000, offset=offset),
-            fields="ts_code,ann_date,holder_name,in_de,change_ratio,begin_date,close_date",
+            fields="ts_code,ann_date,holder_name,in_de,change_ratio,change_vol,begin_date,close_date",
         )
         rows.extend(batch)
         if len(batch) < 3000:
             break
     grouped = {}
     for r in rows:
+        if r.get("in_de") not in (None, "DE"):
+            continue
+        if not min_reduction and not (float(r.get("change_vol") or 0) or float(r.get("change_ratio") or 0)):
+            continue
         ts_code = str(r.get("ts_code") or "")
         if not ts_code or len(ts_code) < 6:
             continue
@@ -534,9 +549,8 @@ def tushare_reductions(today):
 
     by_code = {}
     for code, info in grouped.items():
-        total_ratio = round(info["total_ratio"], 4)
-        # Skip tiny/negligible reductions (< 0.5% total in the +/-30d window)
-        if total_ratio < REDUCTION_MIN_PCT - 1e-10:
+        total_ratio = round(info["total_ratio"], 4 if shared else 10)
+        if total_ratio < min_reduction - 1e-10:
             continue
         detail = f"Tushare 减持 {info['span']}"
         if info["holder"]:
@@ -544,15 +558,15 @@ def tushare_reductions(today):
         else:
             detail += f"（合计减持 {total_ratio:g}%）"
         by_code[code] = dict(kind="减持公告", day=info["ref_day"], pct=total_ratio, detail=detail, source="Tushare")
-    if by_code:
+    if shared and by_code:
         save(cache_path, dict(_with_dates_v2=True, **by_code))
     return by_code
 
 
-def tushare_unlocks(today):
+def tushare_unlocks(today, *, fetch=None, all_dates=False):
     """Fetch A-share restricted-share unlocks (share_float) within +/- 30 days of float_date."""
     cache_path = ROOT / f"ts_unlocks_{today.strftime('%Y%m%d')}.json"
-    if cache_path.exists() and time.time() - cache_path.stat().st_mtime < 6 * 3600:
+    if not all_dates and fetch is None and cache_path.exists() and time.time() - cache_path.stat().st_mtime < 6 * 3600:
         try:
             cached = json.loads(cache_path.read_bytes())
             if isinstance(cached, dict) and cached.get("_by_float_date"):
@@ -567,7 +581,7 @@ def tushare_unlocks(today):
     ]
 
     def _fetch_one(fd):
-        return _ts_pro_records(
+        return (fetch or _ts_pro_records)(
             "share_float",
             dict(float_date=fd, limit=5000),
             fields="ts_code,ann_date,float_date,float_ratio,share_type",
@@ -604,9 +618,9 @@ def tushare_unlocks(today):
     by_code = {}
     for (code, fday), info in grouped.items():
         dist = info["dist"]
-        ratio = round(info["ratio"], 2) if info["ratio"] > 0 else None
+        ratio = round(info["ratio"], 10 if all_dates else 2) if info["ratio"] > 0 else None
         prev = by_code.get(code)
-        if prev and prev["_dist"] <= dist and (prev.get("pct") or 0) >= (ratio or 0):
+        if not all_dates and prev and prev["_dist"] <= dist and (prev.get("pct") or 0) >= (ratio or 0):
             continue
         detail = f"Tushare 解禁日 {fday}"
         parts = []
@@ -616,9 +630,15 @@ def tushare_unlocks(today):
             parts.append("、".join(info["types"][:2]))
         if parts:
             detail += f"（{' · '.join(parts)}）"
-        by_code[code] = dict(kind="限售股解禁", day=fday, pct=ratio, detail=detail, source="Tushare", _dist=dist)
+        event = dict(kind="限售股解禁", day=fday, pct=ratio, detail=detail, source="Tushare")
+        if all_dates:
+            by_code.setdefault(code, []).append(event)
+        else:
+            by_code[code] = dict(event, _dist=dist)
+    if all_dates:
+        return by_code
     cleaned = {k: {fk: fv for fk, fv in v.items() if fk != "_dist"} for k, v in by_code.items()}
-    if cleaned:
+    if fetch is None and cleaned:
         save(cache_path, dict(_by_float_date=True, **cleaned))
     return cleaned
 

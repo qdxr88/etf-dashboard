@@ -292,7 +292,7 @@ def load_cyq_perf(days, force=False):
                 pass
         try:
             res = _DIRECT.post(
-                "http://api.tushare.pro",
+                "https://api.tushare.pro",
                 timeout=(5, 20),
                 json=dict(api_name="cyq_perf", token=token, params=dict(trade_date=d), fields=CYQ_FIELDS),
             )

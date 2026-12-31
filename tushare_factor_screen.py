@@ -4,13 +4,15 @@ import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from functools import lru_cache, partial
 from pathlib import Path
 from threading import Lock, Thread
 
 import requests
 
 import market_mcp
-import stock_risks
+import factor_risks
+import ts_funds
 from etf_analysis import CHINA_TIME
 
 ROOT = Path(__file__).resolve().parent
@@ -71,7 +73,7 @@ def _f(val):
         return None
 
 
-def _ts_records(api_name, params, fields=""):
+def _ts_records(api_name, params, fields="", *, strict=False):
     token = market_mcp.read_token()
     if not token:
         raise RuntimeError("未配置 .tushare-token")
@@ -85,12 +87,16 @@ def _ts_records(api_name, params, fields=""):
             r.raise_for_status()
             payload = r.json()
             if payload.get("code") != 0:
+                if strict:
+                    raise RuntimeError(f"{api_name} 查询失败")
                 return []
             data = payload.get("data") or {}
             cols = data.get("fields") or []
             return [dict(zip(cols, row)) for row in (data.get("items") or [])]
         except (requests.RequestException, ValueError, TypeError):
             if attempt == 1:
+                if strict:
+                    raise RuntimeError(f"{api_name} 查询失败") from None
                 return []
             time.sleep(0.6)
     return []
@@ -119,38 +125,51 @@ def _load_stock_basic():
     return out
 
 
+def _market_day(api, td, fields):
+    # Different pages can arrive in different stock order. Prefer one request,
+    # and ensure each symbol contributes at most once to the candidate pool.
+    by_symbol = {}
+    for offset in (0, 6000):
+        rows = _ts_records(api, dict(trade_date=td, limit=6000, offset=offset), fields=fields)
+        by_symbol.update((r["ts_code"], r) for r in rows if r.get("ts_code"))
+        if len(rows) < 6000:
+            break
+    return list(by_symbol.values())
+
+
 def _fetch_latest_factors(today: date):
     """Fetch full-market stk_factor_pro for the most recent available trading date."""
     for delta in range(0, 10):
         td = (today - timedelta(days=delta)).strftime("%Y%m%d")
-        batch0 = _ts_records("stk_factor_pro", dict(trade_date=td, limit=3000, offset=0), fields=FACTOR_FIELDS)
-        if len(batch0) >= 2000:
-            rows = list(batch0)
-            if len(batch0) >= 3000:
-                batch1 = _ts_records("stk_factor_pro", dict(trade_date=td, limit=3000, offset=3000), fields=FACTOR_FIELDS)
-                rows.extend(batch1)
+        rows = _market_day("stk_factor_pro", td, FACTOR_FIELDS)
+        if len(rows) >= 2000:
             day_iso = f"{td[:4]}-{td[4:6]}-{td[6:8]}"
             return day_iso, td, rows
     raise RuntimeError("无法获取 Tushare stk_factor_pro 数据")
+
+
+def _flow_detail(row):
+    """Amounts in 万元 and volumes in 手. A missing side is not zero."""
+    def net(field):
+        buy, sell = (_f(row.get(side + "_" + field)) for side in ("buy", "sell"))
+        return round(buy - sell, 2) if buy is not None and sell is not None else None
+
+    return dict(large=net("lg_amount"), extra=net("elg_amount"),
+                large_vol=net("lg_vol"), net_vol=_f(row.get("net_mf_vol")))
 
 
 def _fetch_moneyflow_5d(latest_td: str):
     """Fetch 5 most recent trading days of Tushare moneyflow for 1d/3d/5d net inflow & large-order accumulation (亿元)."""
     end_d = datetime.strptime(latest_td, "%Y%m%d").date()
     day_maps = []
+    flow_dates = []
+    details = {}
     lg_maps = []
     for delta in range(0, 16):
         td = (end_d - timedelta(days=delta)).strftime("%Y%m%d")
-        rows = []
-        for off in (0, 3000):
-            batch = _ts_records(
-                "moneyflow",
-                dict(trade_date=td, limit=3000, offset=off),
-                fields="ts_code,net_mf_amount,buy_lg_amount,sell_lg_amount,buy_elg_amount,sell_elg_amount",
-            )
-            rows.extend(batch)
-            if len(batch) < 3000:
-                break
+        rows = _market_day("moneyflow", td,
+                           "ts_code,net_mf_amount,buy_lg_amount,sell_lg_amount,buy_elg_amount,sell_elg_amount,"
+                           "net_mf_vol,buy_lg_vol,sell_lg_vol")
         if len(rows) >= 2000:
             mp = {}
             lmp = {}
@@ -159,6 +178,7 @@ def _fetch_moneyflow_5d(latest_td: str):
                 if len(ts) < 6:
                     continue
                 code = ts[:6]
+                details[td, code] = _flow_detail(r)
                 val = _f(r.get("net_mf_amount"))
                 if val is not None:
                     # Tushare amounts are in 万元 -> convert to 亿元 (/ 1e4)
@@ -170,6 +190,7 @@ def _fetch_moneyflow_5d(latest_td: str):
                 if any(r.get(k) is not None for k in ("buy_lg_amount", "buy_elg_amount")):
                     lmp[code] = (blg + belg - slg - selg) / 1e4
             day_maps.append(mp)
+            flow_dates.append(td)
             lg_maps.append(lmp)
             if len(day_maps) >= 5:
                 break
@@ -185,6 +206,8 @@ def _fetch_moneyflow_5d(latest_td: str):
         lg5 = [m[c] for m in lg_maps if c in m]
         if vals5:
             flow5_stats[c] = dict(
+                flow_days=[(td, mp.get(c), details.get((td, c)))
+                           for td, mp in zip(reversed(flow_dates), reversed(day_maps))],
                 flow5=sum(vals5),
                 pos_days=sum(1 for v in vals5 if v > 0),
                 lg_flow5=sum(lg5) if lg5 else None,
@@ -202,16 +225,7 @@ def _fetch_vol_trend_10d(latest_td: str):
     days_series = []  # newest first -> will reverse
     for delta in range(0, 22):
         td = (end_d - timedelta(days=delta)).strftime("%Y%m%d")
-        rows = []
-        for off in (0, 3000):
-            batch = _ts_records(
-                "daily",
-                dict(trade_date=td, limit=3000, offset=off),
-                fields="ts_code,close,vol,pct_chg",
-            )
-            rows.extend(batch)
-            if len(batch) < 3000:
-                break
+        rows = _market_day("daily", td, "ts_code,close,vol,pct_chg")
         if len(rows) >= 2000:
             mp = {}
             for r in rows:
@@ -259,6 +273,31 @@ def _fetch_vol_trend_10d(latest_td: str):
     if len(out) >= 2000:
         _save(cpath, out)
     return out
+
+
+def _price_metrics(ts_code, end_td):
+    """Use the same adjusted closes for two-year rank and trailing month return."""
+    end = datetime.strptime(end_td, "%Y%m%d").date()
+    try:
+        start = end.replace(year=end.year - 2)
+    except ValueError:  # February 29
+        start = end.replace(year=end.year - 2, day=28)
+    start_td = start.strftime("%Y%m%d")
+    records = _ts_records(
+        "stk_factor_pro", dict(ts_code=ts_code, start_date=start_td, end_date=end_td, limit=600),
+        fields="trade_date,close_hfq",
+    )
+    closes = {r["trade_date"]: price for r in records
+              if start_td <= r.get("trade_date", "") <= end_td
+              and (price := _f(r.get("close_hfq"))) is not None and price > 0}
+    if end_td not in closes or len(closes) < 2:
+        return None, None
+    current = closes[end_td]
+    rank = round(100 * sum(v <= current for v in closes.values()) / len(closes), 1)
+    prev = end.replace(day=1) - timedelta(days=1)
+    cutoff = prev.replace(day=min(end.day, prev.day)).strftime("%Y%m%d")
+    base = max((day for day in closes if day <= cutoff), default=None)
+    return rank, round(100 * (current / closes[base] - 1), 2) if base else None
 
 
 def _val_percentile_one(code: str, ts_code: str, end_td: str, cur_pe, cur_ps, cur_pb):
@@ -425,6 +464,15 @@ def _compute_factor_score(row):
     return round(min(100.0, max(0.0, score)), 1)
 
 
+def _attach_chips(rows, latest_td):
+    # Keep chip signals informational and independent of the pattern filters.
+    chips, day = ts_funds.load_cyq_perf([latest_td])
+    for row in rows:
+        metrics = {"price": row["price"]}
+        ts_funds.apply_chip_metrics(metrics, chips.get(row["code"]), day)
+        row.update(metrics)
+
+
 def build(force=False):
     """Run full-market pure Tushare factor screen (stk_factor_pro + moneyflow + 2y valuation percentiles)."""
     now = datetime.now(CHINA_TIME)
@@ -481,6 +529,7 @@ def build(force=False):
             pb=round(_f(item.get("pb")), 2) if _f(item.get("pb")) is not None else None,
             flow1=f1,
             flow3=f3,
+            flow_days=flow5_map.get(code, {}).get("flow_days", []),
             flow=f1,
             patterns=combos,
             pick=True,
@@ -499,22 +548,22 @@ def build(force=False):
     ))
     candidates = candidates[:120]
 
-    # Major risk screening (ST / CSRC / reductions >=0.5% / unlocks / pledges, 7-day cached!)
-    _set_progress(f"正在复核 {len(candidates)} 只因子候选标的重大利空…", 62)
-    risk_targets = {r["code"]: r["name"] for r in candidates}
-    risk_map = stock_risks.screen_risks(risk_targets, max(today, datetime.strptime(latest_td, "%Y%m%d").date())) if risk_targets else {}
+    _set_progress(f"正在复核 {len(candidates)} 只候选股的减持、解禁、质押、公告及经营情况…", 62)
+    risk_map = factor_risks.review(candidates, today, partial(_ts_records, strict=True)) if candidates else {}
     safe_rows = []
-    risk_excluded = 0
+    excluded = []
     for r in candidates:
-        r["risks"] = risk_map.get(r["code"], [])
+        r["risks"], r["review_notes"], r["reduction_tips"], r["unlock_tips"] = risk_map[r["code"]]
         if r["risks"]:
-            risk_excluded += 1
+            excluded.append(dict(code=r["code"], name=r["name"], risks=r["risks"],
+                                 reduction_tips=r["reduction_tips"], unlock_tips=r["unlock_tips"]))
             continue
         safe_rows.append(r)
 
     # Compute 2-year PE/PS/PB historical percentiles for surviving picks (7-day cached per stock)
-    _set_progress(f"正在计算 {len(safe_rows)} 只标的近 2 年 PE/PS/PB 历史分位…", 78)
+    _set_progress(f"正在计算 {len(safe_rows)} 只标的近 2 年股价及估值分位…", 78)
     def _enrich_val(r):
+        r["price_pct"], r["ret1m"] = _price_metrics(r["ts_code"], latest_td)
         pe_p, ps_p, pb_p = _val_percentile_one(r["code"], r["ts_code"], latest_td, r["pe"], r["ps"], r["pb"])
         r["pe_pct"] = pe_p
         r["ps_pct"] = ps_p
@@ -529,6 +578,8 @@ def build(force=False):
 
     with ThreadPoolExecutor(5) as pool:
         selected = list(pool.map(_enrich_val, safe_rows))
+    _set_progress("正在核对同日筹码分布…", 95)
+    _attach_chips(selected, latest_td)
 
     selected.sort(key=lambda r: (
         -len(r.get("patterns") or []),
@@ -542,7 +593,8 @@ def build(force=False):
         universe=len(factor_rows),
         scanned=len(factor_rows),
         selected=selected,
-        risk_excluded_count=risk_excluded,
+        risk_excluded_count=len(excluded),
+        risk_excluded=excluded,
         source="Tushare stk_factor_pro + moneyflow + daily_basic",
         updated=now.strftime("%Y-%m-%d %H:%M"),
     )
@@ -569,8 +621,29 @@ def refresh():
         lock.release()
 
 
+@lru_cache(maxsize=1)
+def _cached_flow_days(day):
+    """Recover daily net flows for reports saved before the chart was added."""
+    folder = CACHE.parent / "tushare_funds"
+    dates = sorted(p.stem[-8:] for p in folder.glob("daily_????????.json") if p.stem[-8:] <= day)
+    history = []
+    for td in dates[-5:]:
+        records = _load(folder / f"moneyflow_{td}.json", {})
+        amounts = {code: v / 1e4 for code, row in records.items()
+                   if (v := _f(row.get("net_mf_amount"))) is not None}
+        history.append((td, amounts))
+    return history
+
+
 def snapshot(force=False):
     report = _load(REPORT, {})
+    profiles = _load(CACHE.parent / "stocks" / "profiles.json", {})
+    report["profiles"] = {r["code"]: profiles[r["code"]] for r in report.get("selected", [])
+                          if r["code"] in profiles}
+    if report.get("selected") and "flow_days" not in report["selected"][0]:
+        history = _cached_flow_days(report["day"].replace("-", ""))
+        for row in report["selected"]:
+            row["flow_days"] = [(td, amounts.get(row["code"])) for td, amounts in history]
     if force and lock.acquire(False):
         Thread(target=refresh, daemon=True).start()
     return dict(

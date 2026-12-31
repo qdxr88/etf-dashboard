@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 import duckhead_screen
+import duckhead_metrics
 import etf_dashboard
 import flow_history
 import stock_risks
@@ -25,6 +26,19 @@ def screen(closes, volumes=(), opens=None):
 
 
 class StockScreenTest(unittest.TestCase):
+    def test_persistent_outflow(self):
+        def excluded(*values):
+            return duckhead_metrics.persistent_outflow(
+                [(str(i), v) for i, v in enumerate(values)], "4")
+
+        self.assertTrue(excluded(-5, 0.1, -1, -2, -1))
+        self.assertTrue(excluded(1, 1, -2, -2, -2))
+        self.assertFalse(excluded(-1, 8, -1, -1, -1))
+        self.assertFalse(excluded(-1, 4, -1, -1, -1))
+        self.assertFalse(excluded(-1, None, -1, -1, -1))
+        self.assertFalse(excluded(-5, 1, -1, 1, -2))
+        self.assertFalse(excluded(-1, -1, -1))
+
     def test_historical_support_alone_does_not_qualify(self):
         row = screen([120]*110+[100]+[115]*9+[103])
         apply_selection(row, row["date"])
@@ -765,15 +779,18 @@ class StockScreenTest(unittest.TestCase):
         eval_hit = duckhead_screen.evaluate_bars("000001", "示例股", bars, vol_map, "2026-12-25")
         self.assertIsNone(eval_hit)  # all 60 prior bars were below 10.78 -> percentile > 80%
 
-        # Lower historical position (< 80% percentile) with flat/rising MA60 passes unified evaluate_bars
+        # A valid low-position 老鸭头 alone no longer qualifies for entry.
         low_days = pd.bdate_range(end="2026-12-25", periods=120).strftime("%Y-%m-%d")
         low_closes = [14.0] * 50 + closes
         low_vols = dict(zip(low_days, [100.0] * 50 + vols))
         low_bars = [[d, c, c, c * 1.01, c * 0.99] for d, c in zip(low_days, low_closes)]
         low_hit = duckhead_screen.evaluate_bars("000001", "低位股", low_bars, low_vols, "2026-12-25")
-        self.assertIsNotNone(low_hit)
-        self.assertIn("老鸭头", low_hit["patterns"])
-        self.assertLess(low_hit["percentile"], 80)
+        self.assertIsNone(low_hit)
+        observed = duckhead_screen.evaluate_bars("000001", "低位股", low_bars, low_vols,
+                                                 "2026-12-25", include_watch=True)
+        self.assertEqual(observed["patterns"], ["老鸭头"])
+        self.assertFalse(observed["pick"])
+        self.assertLess(observed["percentile"], 80)
 
         # Breaks below surge start point -> must NOT match
         broken_closes = closes[:-4] + [9.5, 9.6, 9.55, 9.58]
@@ -937,11 +954,16 @@ class StockScreenTest(unittest.TestCase):
         combos3, _ = tfs._evaluate_factor_combos(base_item, 0.12, 0.30, good_f5, high_vt)
         self.assertNotIn("底部吸筹缓放量", combos3)
 
-    def test_duckhead_excludes_only_deep_drop(self):
-        self.assertTrue(duckhead_screen._is_only_deep_drop(["超跌远离套牢"]))
-        self.assertFalse(duckhead_screen._is_only_deep_drop(["超跌远离套牢", "低位试盘消化"]))
-        self.assertFalse(duckhead_screen._is_only_deep_drop(["老鸭头"]))
-        self.assertFalse(duckhead_screen._is_only_deep_drop([]))
+    def test_duckhead_requires_two_distinct_patterns(self):
+        for patterns in ([], ["超跌远离套牢"], ["老鸭头"], ["老鸭头", " 老鸭头 ", ""]):
+            self.assertFalse(duckhead_screen.has_multiple_patterns(patterns))
+        pair = ["超跌远离套牢", "低位试盘消化"]
+        self.assertTrue(duckhead_screen.eligible_patterns(dict(patterns=pair)))
+        watch = dict(watch_only=True, entry_patterns=pair, patterns=[])
+        self.assertTrue(duckhead_screen.eligible_patterns(watch))
+        self.assertFalse(duckhead_screen.eligible_patterns(dict(watch, patterns=["老鸭头"])))
+        self.assertFalse(duckhead_screen.eligible_patterns(dict(watch, entry_patterns=["老鸭头"])))
+        self.assertFalse(duckhead_screen.eligible_patterns(dict(watch, watch_only=False)))
 
     def test_hk_one_year_unlock_risk(self):
         today = date(2026, 12, 31)

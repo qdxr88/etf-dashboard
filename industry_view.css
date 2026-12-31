@@ -1,0 +1,28 @@
+.chip-panel .stock-plot{display:grid;grid-template-columns:38% 1fr;align-items:center;gap:6%;font-variant-numeric:tabular-nums}
+.chip-panel .stock-ring{width:min(100%,172px);aspect-ratio:1;border-radius:50%;display:grid;place-items:center;justify-self:center;background:var(--line)}
+.chip-panel .stock-ring strong{width:69%;aspect-ratio:1;background:var(--panel);border-radius:50%;display:grid;place-content:center;text-align:center;font-size:clamp(18px,2vw,28px);line-height:1.25}
+.chip-panel .stock-ring small{color:var(--muted);font-weight:400;margin-top:3px;font-size:12px}
+.chip-panel .stock-legend{display:grid;gap:4px;font-size:13px}
+.chip-panel .stock-legend div{display:grid;grid-template-columns:9px 1fr auto 48px;align-items:center;gap:8px}
+.chip-panel .stock-legend div:before{content:"";width:9px;height:9px;border-radius:3px;background:var(--color)}
+.chip-panel .stock-legend span{text-align:right;color:var(--muted)}
+.industry-plot .stock-ring,.industry-plot .stock-legend div{cursor:help}
+.industry-plot .stock-legend div:is(:hover,:focus-visible){color:var(--accent);background:#21343e}
+.industry-tip{position:fixed;z-index:35;pointer-events:none;width:min(380px,calc(100vw - 20px));padding:14px 16px;background:#152631;border:1px solid #46616e;border-radius:12px;box-shadow:0 12px 36px #0008;font-size:13px;line-height:1.65;white-space:pre-line}
+.industry-tip b{display:block;color:var(--accent);font-size:15px;margin-bottom:6px}
+.industry-tip small{margin-top:7px;border-top:1px solid #354954;padding-top:6px}
+@media(max-width:900px){
+  .chip-panel .stock-plot{gap:4%;grid-template-columns:33% 1fr}
+  .chip-panel .stock-legend div{gap:4px}
+}
+.industry-chart{margin:0;padding:14px clamp(12px,2vw,32px);border-bottom:1px solid var(--line)}
+.industry-chart figcaption{font-weight:600;margin-bottom:10px}
+.industry-chart figcaption span{margin-left:10px;font-size:12px;font-weight:400;color:var(--muted)}
+.chip-panel .industry-plot{max-width:920px;margin:auto;grid-template-columns:minmax(128px,22%) 1fr;gap:5%}
+.chip-panel .industry-plot .stock-legend{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 7%}
+.chip-panel .industry-plot .stock-legend div{padding:4px 6px;border-radius:5px}
+@media(max-width:760px){
+  .chip-panel .industry-plot{grid-template-columns:33% 1fr;gap:4%}
+  .chip-panel .industry-plot .stock-legend{grid-template-columns:1fr;gap:3px}
+  .chip-panel .industry-plot .stock-legend div{padding:1px}
+}

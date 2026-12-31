@@ -684,12 +684,28 @@ MACD_SORT_CONTROL = (
 MACD_CROSS_HEADERS = ("30 分钟", "60 分钟", "日线")
 
 
+def _factor_panel(filename):
+    # Inline the shared renderer so saved HTML reports also work offline.
+    def read(name):
+        return Path(__file__).with_name(name).read_text(encoding="utf8")
+
+    prefix = "duck" if filename == "duckhead_view.html" else "fac"
+    return (read(filename)
+            .replace("<!-- TABLE_FILTERS -->", read("factor_filters.html").replace("__PANEL__", prefix))
+            .replace("/* TABLE_STYLE */", read("factor_table.css"))
+            .replace("/* TABLE_RENDERER */", read("factor_table.js"))
+            .replace("/* INDUSTRY_STYLE */", read("industry_view.css"))
+            .replace("/* INDUSTRY_RENDERER */", read("industry_view.js"))
+            .replace("/* CHIP_STYLE */", read("chip_view.css"))
+            .replace("/* CHIP_RENDERER */", read("chip_view.js")))
+
+
 def stock_view():
-    return Path(__file__).with_name("factor_view.html").read_text(encoding="utf8")
+    return _factor_panel("factor_view.html")
 
 
 def duckhead_view():
-    return Path(__file__).with_name("duckhead_view.html").read_text(encoding="utf8")
+    return _factor_panel("duckhead_view.html")
 
 
 def backtest_view():
