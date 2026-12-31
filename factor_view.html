@@ -30,10 +30,7 @@
 #fac-kline-tip .kt-head span{color:var(--muted)}
 #fac-kline-tip svg{display:block;width:100%;height:auto}
 #fac-kline-tip .kt-foot{display:flex;justify-content:space-between;color:var(--muted);margin-top:4px;font-size:11px;gap:8px;flex-wrap:wrap}
-#fac-review{margin:8px 0 14px;font-size:13px}
-#fac-review summary{cursor:pointer;color:var(--accent)}
-#fac-review-list{max-height:290px;overflow:auto;margin-top:8px}
-#fac-review-list p{padding:7px 10px;margin:0;border-bottom:1px solid var(--line);line-height:1.6;overflow-wrap:anywhere}
+
 #stocks-view .fac-check{color:#f4c477;font-size:11px;margin-left:6px}
 </style>
 
@@ -45,7 +42,7 @@
   <button type="button" id="fac-refresh">↻ 刷新 Tushare 因子</button>
 </header>
 <p id="fac-meta" role="status">正在加载 Tushare 因子筛选结果…</p>
-<details id="fac-review" hidden>
+<details id="fac-review" class="factor-review" hidden>
   <summary></summary>
   <div id="fac-review-list"></div>
 </details>
@@ -100,7 +97,7 @@
   <p><b>完全独立于自定义 K 线体态策略</b>　本页直接读取 Tushare <code>stk_factor_pro</code> 预计算专业因子、<code>moneyflow</code>（1 日/3 日主力资金净流入）与 <code>daily_basic</code>（近 2 年 PE_TTM / PS_TTM / PB 历史分位），工作日 <b>15:30</b> 自动刷新一次（并自动归档至「选妃回测」页追踪 T+1~T+5 表现）。</p>
   <p><b>7 大因子组合（可全看或单独筛选）</b>：① <b>布林收口变盘</b>（BOLL 带宽 ≤ 11% + 站上中轨 + MACD 红柱 + 温和放量）；② <b>超卖九转拐头</b>（连跌 ≥ 5 天 / RSI6 &lt; 22 / KDJ-J &lt; 5 + 乖离率/CCI 极值 + 止跌企稳）；③ <b>MACD低位金叉</b>（DIF &gt; DEA 贴近零轴 + 站上 MA20 + KDJ 未超买）；④ <b>低估值资金共振</b>（0 &lt; PE ≤ 35、0 &lt; PB ≤ 3.5 + 1日与3日双净流入 + RSI12 健康区间）；⑤ <b>多头趋势加速</b>（MA5 &gt; MA20 &gt; MA60 + MACD 红柱 + 资金净流入）；⑥ <b>底部吸筹缓放量</b>（股价紧贴 MA20/MA60 且布林收窄 ≤ 16%、近 10 日涨幅温和未追高、近 4 日均量较前 5 日温和放大 1.2–2.35 倍且无单日暴量脉冲、涨日量大于跌日量 + 近 5 日主力/大单持续净流入）；⑦ <b>低分位逆向布局</b>（PE/PS/PB 任一处于近 2 年 ≤ 25% 低分位 + 3日净流入 ≥ 0.3 亿）。</p>
   <p><b>基础筛选</b>　排除 ST/退市、股价 &lt; 5 元、换手 &lt; 0.5%、总市值 &lt; 30 亿或 ≥ 5000 亿、流通市值 &lt; 35 亿的股票。</p>
-  <p><b>利空复核</b>　减持计划比例或窗口内累计减持比例达到 1% 时剔除，两者不重复相加。低于 1% 或比例未确认时仅提示。前后 30 天内，同日限售股解禁合计低于总股本 0.1% 时仅提示，达到 0.1% 或比例未确认时剔除。另核对累计质押占总股本 ≥ 30%、立案处罚、司法冻结等公告。</p>
+  <p><b>利空复核</b>　每次刷新重新核查。近 90 天披露重大诉讼或重大仲裁的剔除。减持计划比例或窗口内累计减持比例达到 1% 时剔除，两者不重复相加。低于 1% 或比例未确认时仅提示。前后 30 天内，同日限售股解禁合计低于总股本 0.1% 时仅提示，达到 0.1% 时剔除，解禁日期或比例未确认时仅提示。另核对累计质押占总股本 ≥ 30%、立案处罚、司法冻结等公告。</p>
   <p><b>经营情况</b>　最新财报归母净利润累计同比下降 ≥ 35% 或单季下降 ≥ 40% 时，核对同期报告及业绩预告。仅在披露支持公司自身经营恶化时剔除。单纯亏损、营收下降或行业周期波动均保留。原因不明或资料缺失会列为待核对。</p>
 </details>
 
@@ -371,31 +368,7 @@
       const prevRows = rows;
       data = await res.json();
       rows = data.selected || [];
-      const excluded = data.risk_excluded || [];
-      const reminders = r => [...(r.reduction_tips || []), ...(r.unlock_tips || [])];
-      const pending = new Map();
-      for (const r of rows) {
-        const reasons = [...(r.review_notes || []), ...reminders(r)];
-        if (!reasons.length) continue;
-        if (!pending.has(r.code)) pending.set(r.code, {row: r, reasons: new Set()});
-        for (const reason of reasons) pending.get(r.code).reasons.add(reason);
-      }
-      const review = find('#fac-review');
-      review.hidden = !data.risk_excluded;
-      review.querySelector('summary').textContent =
-        `利空复核 · 候选 ${rows.length + excluded.length} 只 · 剔除 ${excluded.length} 只 · 保留待核对 ${pending.size} 只`;
-      const reviewLine = (r, label, reasons) => {
-        const p = document.createElement('p');
-        p.textContent = `${label}　${r.name}（${r.code}）　${reasons.join(' / ')}`;
-        return p;
-      };
-      find('#fac-review-list').replaceChildren(
-        ...excluded.map(r => reviewLine(r, '剔除', [
-          ...r.risks.map(x => x.kind + ' · ' + x.detail),
-          ...reminders(r).map(text => '仅供参考 · ' + text)
-        ])),
-        ...Array.from(pending.values(), ({row, reasons}) => reviewLine(row, '保留待核对', [...reasons]))
-      );
+      renderRiskReview(data, rows, find('#fac-review'));
       for (const r of rows) {
         r.flows = flowTotals(r.flow_days);
         r.flow5 = r.flows.flow5;

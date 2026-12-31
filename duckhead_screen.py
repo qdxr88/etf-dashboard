@@ -11,7 +11,7 @@ from threading import Lock, Thread
 import pandas as pd
 import requests
 
-import stock_risks
+import tushare_factor_screen
 import duckhead_metrics
 import sxfeed
 import ts_funds
@@ -97,7 +97,7 @@ def load_pool():
                     watch_limit=r.get("watch_limit") or watch_pool_limit(r.get("patterns")),
                 )
                 for r in report.get("rows", [])
-                if r.get("code") and eligible_patterns(r)
+                if r.get("code") and meets_market_cap(r) and eligible_patterns(r)
             }
         except (ValueError, OSError):
             pass
@@ -439,6 +439,10 @@ def has_multiple_patterns(patterns):
     return len({p.strip() for p in patterns or [] if p and p.strip()}) >= 2
 
 
+def meets_market_cap(row):
+    return row.get("cap") is None or row["cap"] >= 30
+
+
 def eligible_patterns(row):
     """Only watch rows without a new signal may rely on their entry patterns."""
     patterns = row.get("patterns")
@@ -706,7 +710,7 @@ def _sxdata_valid(day):
 def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
                          preloaded_meta=None, existing_pool=None, watch_candidates=None,
                          previous_rows=None):
-    """Apply unified cap, chip, turnover, major-risk filters and merge retained watch-pool stocks."""
+    """Apply cap, chip and turnover filters and merge watch stocks before risk review."""
     day_str = str(day)
     preloaded_meta = preloaded_meta or {}
     existing_pool = existing_pool or {}
@@ -714,7 +718,7 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
     previous_rows = previous_rows or {}
     all_to_check = [*candidates, *watch_candidates]
     if not all_to_check and not existing_pool:
-        return [], 0, 0
+        return [], 0
 
     # 0. Load hot sectors context + chip distribution (cyq_perf) for hot_sector relaxation & chip_clear
     hot_ctx = {}
@@ -732,7 +736,7 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
     if not cyq_map:
         cyq_map, cyq_day = ts_funds.load_cached_cyq_perf()
 
-    # 1. Market cap, float cap, and chip filter (50B <= float_cap, 50B <= cap < 3000B, no heavy trapped chips)
+    # 1. The total cap floor applies even when hot-sector float limits are relaxed.
     _set_progress(f"正在核查 {len(all_to_check)} 只候选股的市值与筹码条件…", total, total, len(candidates))
     missing_caps = [r["code"] for r in all_to_check if r["code"] not in preloaded_meta]
     caps = market_caps(day_str, dict.fromkeys(missing_caps)) if missing_caps else {}
@@ -761,7 +765,7 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
         if not has_multiple_patterns(row.get("patterns")):
             continue
         apply_selection(row, row.get("date") or day_str)
-        if row["pick"]:
+        if row["pick"] and meets_market_cap(row):
             cap_kept.append(row)
         else:
             cap_excluded += 1
@@ -799,30 +803,10 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             list(pool.map(_run_turnover, need_turnover))
     turnover_kept = [r for r in cap_kept if r["pick"]]
 
-    # 3. Major negative risks exclusion (A-shares: reductions/unlocks +/-30d, CSRC/penalties/pledges/ST;
-    #    HK stocks: IPO 1-year lock-up unlock +/-30d)
-    risk_excluded = 0
-    risk_targets = {r["code"]: r["name"] for r in [*turnover_kept, *watch_kept]}
-    if risk_targets:
-        _set_progress(f"正在核查 {len(risk_targets)} 只候选及留池股重大利空、减持与解禁（含港股周年解禁）…", total, total, len(turnover_kept))
-        risk_day = max(day, datetime.now(CHINA_TIME).date())
-        hk_list_dates = {}
-        if HK_UNIVERSE_CACHE.exists():
-            try:
-                for it in json.loads(HK_UNIVERSE_CACHE.read_text(encoding="utf8")).get("stocks", []):
-                    if it.get("code") and it.get("list_date"):
-                        hk_list_dates[it["code"]] = it["list_date"]
-            except (OSError, ValueError):
-                pass
-        risk_map = stock_risks.screen_risks(
-            risk_targets, risk_day, hk_list_dates=hk_list_dates, hk_bars=bars_by_code,
-        )
-    else:
-        risk_map = {}
-
+    # Review the merged pool after outflow screening, including carried rows.
     selected = []
     for row in turnover_kept:
-        row["risks"] = risk_map.get(row["code"], [])
+        row["risks"] = []
         apply_selection(row, day_str)
         if row["pick"]:
             code = row["code"]
@@ -847,8 +831,6 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
             row["retained"] = False
             row["watch_only"] = False
             selected.append(row)
-        else:
-            risk_excluded += 1
 
     # Retain eligible watch-pool stocks that did not re-trigger today (same exit rules as stock_screen)
     selected_codes = {r["code"] for r in selected}
@@ -860,7 +842,7 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
         info = existing_pool[code]
         if not has_multiple_patterns(row.get("patterns") or info.get("entry_patterns")):
             continue
-        row["risks"] = risk_map.get(code, [])
+        row["risks"] = []
         probe = dict(row, patterns=list(info.get("entry_patterns") or ["留池观察"]))
         apply_selection(probe, day_str)
         row["excluded"] = probe.get("excluded", False)
@@ -908,7 +890,7 @@ def _finalize_candidates(candidates, bars_by_code, day, total, scanned, relay,
         r.get("percentile") if r.get("percentile") is not None else 100,
         r["code"],
     ))
-    return selected, cap_excluded, risk_excluded
+    return selected, cap_excluded
 
 
 def _build_sxdata(day, start):
@@ -1096,12 +1078,12 @@ def _build_sxdata(day, start):
             previous_rows = {r["code"]: r for r in json.loads(REPORT.read_text(encoding="utf8")).get("rows", []) if r.get("code")}
         except (ValueError, OSError):
             previous_rows = {}
-    selected, cap_ex, risk_ex = _finalize_candidates(
+    selected, cap_ex = _finalize_candidates(
         candidates, bars_by_code, pd.Timestamp(scan_iso).date(), total_stocks + hk_total, scanned + hk_scanned, True,
         meta_by_code, existing_pool=existing_pool, watch_candidates=watch_candidates,
         previous_rows=previous_rows,
     )
-    return scan_iso, total_stocks, scanned, selected, cap_ex, risk_ex, True, hk_total, hk_scanned
+    return scan_iso, total_stocks, scanned, selected, cap_ex, True, hk_total, hk_scanned
 
 
 def build(overwrite=True):
@@ -1112,7 +1094,7 @@ def build(overwrite=True):
     hk_total = 0
     hk_scanned = 0
     if _sxdata_valid(day):
-        day_str, total, scanned, selected, cap_ex, risk_ex, relay, hk_total, hk_scanned = _build_sxdata(day, start)
+        day_str, total, scanned, selected, cap_ex, relay, hk_total, hk_scanned = _build_sxdata(day, start)
     else:
         relay = False
         _set_progress("正在获取全市场 A 股列表…", 0, 1, 0)
@@ -1181,7 +1163,7 @@ def build(overwrite=True):
                 previous_rows = {r["code"]: r for r in json.loads(REPORT.read_text(encoding="utf8")).get("rows", []) if r.get("code")}
             except (ValueError, OSError):
                 previous_rows = {}
-        selected, cap_ex, risk_ex = _finalize_candidates(
+        selected, cap_ex = _finalize_candidates(
             candidates, bars_by_code, day, total, scanned, False,
             existing_pool=existing_pool, watch_candidates=watch_candidates,
             previous_rows=previous_rows,
@@ -1191,6 +1173,8 @@ def build(overwrite=True):
     if not total or scanned < .9 * total:
         raise ValueError("Incomplete scan, old report retained")
     selected = [row for row in selected if eligible_patterns(row)]
+    cap_ex += sum(not meets_market_cap(r) for r in selected)
+    selected = [r for r in selected if meets_market_cap(r)]
     report = dict(
         day=day_str,
         universe=total,
@@ -1200,13 +1184,17 @@ def build(overwrite=True):
         rows=selected,
         retained_count=sum(1 for r in selected if r.get("retained")),
         cap_excluded_count=cap_ex,
-        risk_excluded_count=risk_ex,
         relay=relay,
         provider=selected[0].get("source") if relay else None,
         updated=datetime.now(CHINA_TIME).strftime("%Y-%m-%d %H:%M"),
     )
     _set_progress("正在排除五日资金持续流出的股票…", total, total, len(selected))
     duckhead_metrics.screen_outflows(report, fetch=True)
+    _set_progress("正在重新核查候选及留池股的减持、解禁、重大诉讼仲裁及经营情况…", total, total, len(report["rows"]))
+    risk_day = max(day, datetime.now(CHINA_TIME).date())
+    report["rows"], excluded = tushare_factor_screen.review_candidates(report["rows"], risk_day)
+    report.update(risk_excluded=excluded, risk_excluded_count=len(excluded),
+                  retained_count=sum(bool(r.get("retained")) for r in report["rows"]))
     save_pool(report["rows"], day_str)
     save(REPORT, report)
     _set_progress("正在补充 A 股估值分位…", total, total, len(report["rows"]))
@@ -1243,7 +1231,7 @@ def snapshot(force=False):
         report["rows"] = [
             r for r in report["rows"]
             if not is_st(r.get("name"))
-            and eligible_patterns(r)
+            and meets_market_cap(r) and eligible_patterns(r)
         ]
         report["retained_count"] = sum(bool(r.get("retained")) for r in report["rows"])
         for r in report["rows"]:

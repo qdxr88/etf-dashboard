@@ -473,6 +473,25 @@ def _attach_chips(rows, latest_td):
         row.update(metrics)
 
 
+def review_candidates(candidates, today):
+    for row in candidates:
+        code = row["code"]
+        if not code.endswith(".HK"):
+            suffix = ".SH" if code.startswith("6") else ".SZ" if code.startswith(("0", "3")) else ".BJ"
+            row.setdefault("ts_code", code + suffix)
+    risk_map = factor_risks.review(candidates, today, partial(_ts_records, strict=True)) if candidates else {}
+    safe_rows = []
+    excluded = []
+    for r in candidates:
+        r["risks"], r["review_notes"], r["reduction_tips"], r["unlock_tips"] = risk_map[r["code"]]
+        if r["risks"]:
+            excluded.append(dict(code=r["code"], name=r["name"], risks=r["risks"],
+                                 reduction_tips=r["reduction_tips"], unlock_tips=r["unlock_tips"]))
+            continue
+        safe_rows.append(r)
+    return safe_rows, excluded
+
+
 def build(force=False):
     """Run full-market pure Tushare factor screen (stk_factor_pro + moneyflow + 2y valuation percentiles)."""
     now = datetime.now(CHINA_TIME)
@@ -549,16 +568,7 @@ def build(force=False):
     candidates = candidates[:120]
 
     _set_progress(f"正在复核 {len(candidates)} 只候选股的减持、解禁、质押、公告及经营情况…", 62)
-    risk_map = factor_risks.review(candidates, today, partial(_ts_records, strict=True)) if candidates else {}
-    safe_rows = []
-    excluded = []
-    for r in candidates:
-        r["risks"], r["review_notes"], r["reduction_tips"], r["unlock_tips"] = risk_map[r["code"]]
-        if r["risks"]:
-            excluded.append(dict(code=r["code"], name=r["name"], risks=r["risks"],
-                                 reduction_tips=r["reduction_tips"], unlock_tips=r["unlock_tips"]))
-            continue
-        safe_rows.append(r)
+    safe_rows, excluded = review_candidates(candidates, today)
 
     # Compute 2-year PE/PS/PB historical percentiles for surviving picks (7-day cached per stock)
     _set_progress(f"正在计算 {len(safe_rows)} 只标的近 2 年股价及估值分位…", 78)

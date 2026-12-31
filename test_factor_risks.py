@@ -25,6 +25,53 @@ class FactorReviewTest(unittest.TestCase):
         with patch.object(fr.sr, "announcements", return_value={"000001": notices}):
             return fr.review([self.row], self.today, fetch)["000001"]
 
+    def test_major_cases(self):
+        for title in ("关于重大诉讼进展的公告", "涉及重大仲裁", "作为原告提起重大诉讼", "累计诉讼仲裁达到披露标准"):
+            risks, *_ = self.run_review([dict(day="2026-12-01", title=title)])
+            self.assertEqual(risks[0]["kind"], "重大诉讼或仲裁")
+        for title, day in (("不存在重大诉讼", "2026-12-01"), ("重大仲裁", "2026-10-01")):
+            self.assertFalse(self.run_review([dict(day=day, title=title)])[0])
+
+    def test_refresh_rechecks_retained_stocks(self):
+        import tushare_factor_screen as factors
+        row = dict(self.row, retained=True)
+        with patch.object(factors, "_ts_records", return_value=[]), patch.object(
+                fr.sr, "announcements", side_effect=[
+                    {"000001": [dict(title="重大仲裁", day="2026-12-25")]}, {"000001": []}]) as query:
+            self.assertFalse(factors.review_candidates([row], self.today)[0])
+            self.assertEqual(factors.review_candidates([row], self.today)[0], [row])
+            self.assertEqual(query.call_count, 2)
+            self.assertTrue(all(call.kwargs["fresh"] for call in query.call_args_list))
+
+    def test_hk_announcement_and_separate_outage(self):
+        hk = dict(code="00763.HK", name="示例")
+        def request(url, **params):
+            if params["ann_type"] == "A":
+                raise OSError("offline")
+            self.assertEqual(params["stock_list"], "00763")
+            return dict(total_hits=1, list=[dict(title="關於重大訴訟進展", art_code="AN123",
+                                                codes=[dict(stock_code="00763")], notice_date="2026-12-20")])
+        with patch.object(fr.sr, "request", side_effect=request):
+            results = fr.review([self.row, hk], self.today, lambda *args, **kwargs: [])
+        self.assertIn("公司公告未核实", results["000001"][1])
+        self.assertFalse(results["000001"][0])
+        self.assertEqual(results["00763.HK"][0][0]["kind"], "重大诉讼或仲裁")
+
+    def test_hot_sector_cap(self):
+        from duckhead_screen import meets_market_cap
+        for cap in (20, 29.999, 30, 31):
+            self.assertEqual(meets_market_cap(dict(cap=cap, hot_sector=True, retained=True)), cap >= 30)
+
+    def test_unlock_date_must_be_verified(self):
+        notice = dict(title="限售股上市流通公告", day="2026-12-30")
+        with patch.object(fr.sr, "content", return_value=""), patch.object(
+                fr.sr, "parse_unlock_pct", return_value=2):
+            for day in (None, date(2027, 1, 31), date(2027, 1, 30)):
+                with patch.object(fr.sr, "parse_unlock_date", return_value=day):
+                    risks, _, _, tips = self.run_review([notice])
+                    self.assertEqual(bool(risks), day == date(2027, 1, 30))
+                    self.assertEqual(bool(tips), day is None)
+
     def test_loss_and_revenue_alone(self):
         risks, notes, _, _ = self.run_review(
             [dict(title="预计亏损及业绩预亏公告", day="2026-12-01")],
@@ -79,7 +126,7 @@ class FactorReviewTest(unittest.TestCase):
         self.assertEqual(risks[0]["pct"], 1)
         self.assertFalse(tips)
         risks, _, tips, _ = self.run_review(stk_holdertrade=[trade],
-                                        share_float=[dict(ts_code="000001.SZ", float_date="20270105")])
+                                        share_float=[dict(ts_code="000001.SZ", float_date="20270105", float_ratio=.1)])
         self.assertEqual([r["kind"] for r in risks], ["限售股解禁"])
         self.assertTrue(tips)
 
@@ -98,16 +145,16 @@ class FactorReviewTest(unittest.TestCase):
         notice = dict(day="2027-01-07", pct=None, detail="解禁公告")
         recorded = dict(notice, pct=.0144, detail="同日合计 0.0144%")
         self.assertEqual(fr.classify_unlocks([notice], [recorded]), ([], [recorded["detail"]]))
-        self.assertEqual(fr.classify_unlocks([notice], []), ([notice], []))
+        self.assertEqual(fr.classify_unlocks([notice], []), ([], ["解禁公告（比例未确认）"]))
 
     def test_reduction_and_unlock_window(self):
         risks, _, _, _ = self.run_review(
             stk_holdertrade=[dict(ts_code="000001.SZ", ann_date="20261201", in_de="DE", change_ratio=1.0)],
-            share_float=[dict(ts_code="000001.SZ", float_date="20270130")])
+            share_float=[dict(ts_code="000001.SZ", float_date="20270130", float_ratio=.1)])
         self.assertEqual({r["kind"] for r in risks}, {"减持公告", "限售股解禁"})
         risks, _, _, _ = self.run_review(
             stk_holdertrade=[dict(ts_code="000001.SZ", ann_date="20261130", in_de="DE", change_ratio=1.0)],
-            share_float=[dict(ts_code="000001.SZ", float_date="20270131")])
+            share_float=[dict(ts_code="000001.SZ", float_date="20270131", float_ratio=.1)])
         self.assertFalse(risks)
 
 

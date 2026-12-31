@@ -98,3 +98,30 @@
         bar.onkeydown = e => { if (e.key === 'Escape') flowTip.hidden = true; };
       }
   }
+
+  function renderRiskReview(data, rows, review) {
+    const excluded = data.risk_excluded || [];
+    const reminders = r => [...(r.reduction_tips || []), ...(r.unlock_tips || [])];
+    const pending = new Map();
+    for (const r of rows) {
+      const reasons = [...(r.review_notes || []), ...reminders(r)];
+      if (!reasons.length) continue;
+      if (!pending.has(r.code)) pending.set(r.code, {row: r, reasons: new Set()});
+      for (const reason of reasons) pending.get(r.code).reasons.add(reason);
+    }
+    review.hidden = !data.risk_excluded;
+    review.querySelector('summary').textContent =
+      `利空复核 · 候选 ${rows.length + excluded.length} 只 · 剔除 ${excluded.length} 只 · 保留待核对 ${pending.size} 只`;
+    const reviewLine = (r, label, reasons) => {
+      const p = document.createElement('p');
+      p.textContent = `${label}　${r.name}（${r.code}）　${reasons.join(' / ')}`;
+      return p;
+    };
+    review.querySelector('div').replaceChildren(
+      ...excluded.map(r => reviewLine(r, '剔除', [
+        ...r.risks.map(x => x.kind + ' · ' + x.detail),
+        ...reminders(r).map(text => '仅供参考 · ' + text)
+      ])),
+      ...Array.from(pending.values(), ({row, reasons}) => reviewLine(row, '保留待核对', [...reasons]))
+    );
+  }

@@ -1,4 +1,4 @@
-﻿"""Post-selection checks for the Tushare pool only."""
+﻿"""Post-selection checks for both factor pools."""
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -13,13 +13,17 @@ def classify_unlocks(announced, recorded):
     """Use the summed float ratio per listing date, without adding duplicate notices."""
     events = {r["day"]: r for r in recorded}
     for event in announced:
+        if not event.get("date_verified", True):
+            continue
         day = event["day"]
         if day not in events or events[day].get("pct") is None:
             events[day] = event
-    risks, tips = [], []
+    risks, tips = [], [r["detail"] + "（解禁日未确认）" for r in announced if not r.get("date_verified", True)]
     for event in events.values():
         pct = event.get("pct")
-        if pct is not None and pct < UNLOCK_LIMIT:
+        if pct is None:
+            tips.append(event["detail"] + "（比例未确认）")
+        elif pct < UNLOCK_LIMIT:
             tips.append(event["detail"])
         else:
             risks.append(event)
@@ -54,7 +58,8 @@ EXTERNAL = re.compile(
     r"周期|景气|行业下行|行业低迷|行业需求|市场需求|供需|原材料价格|大宗商品|产品价格"
     r"|汇兑|汇率|公允价值|非经常性损益|投资收益|上年同期.{0,10}(?:转让|处置|出售)"
 )
-OTHER = re.compile(r"重大诉讼|重大仲裁|主要银行账户被冻结|控股股东非经营性资金占用|否定意见|无法表示意见|重大合同终止")
+LITIGATION = re.compile(r"重大(?:民事|商事|合同纠纷)?(?:诉讼|仲裁)|累计.{0,8}(?:诉讼|仲裁).{0,10}达到披露标准")
+OTHER = re.compile(r"主要银行账户被冻结|控股股东非经营性资金占用|否定意见|无法表示意见|重大合同终止")
 RESOLVED = re.compile(r"撤诉|撤销|解除|结案|胜诉|消除|不存在|已归还|已清偿|进展|影响已消除")
 
 
@@ -138,14 +143,28 @@ def review(candidates, today, fetch):
 
     reductions = query("减持记录", lambda: sr.tushare_reductions(today, fetch=fetch, min_reduction=0))
     unlocks = query("解禁记录", lambda: sr.tushare_unlocks(today, fetch=fetch, all_dates=True))
-    announcements = query("公司公告", lambda: sr.announcements(codes, today, fresh=True))
+    announcements = {}
+    missing = set()
+    for hk in (False, True):
+        group = [c for c in codes if c.endswith(".HK") == hk]
+        for i in range(0, len(group), 80):
+            batch = group[i:i+80]
+            try:
+                result = sr.announcements(batch, today, fresh=True, **({"hk": True} if hk else {}))
+                announcements.update(result)
+                missing.update(set(batch) - result.keys())
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                missing.update(batch)
 
     def check(row):
         code = row["code"]
-        notes = list(unavailable)
+        hk = code.endswith(".HK")
+        notes = ["港股仅核查公告，减持、解禁、质押比例及归母变动原因待核对"] if hk else list(unavailable)
+        if code in missing:
+            notes.append("公司公告未核实")
         notices = [n for n in announcements.get(code, []) if n["day"] <= str(today)]
         risks, plans, listings = [], [], []
-        for risk in sr.evaluate_stock(code, row["name"], notices, today, min_reduction=0, all_plans=True):
+        for risk in sr.evaluate_stock(code, row["name"], notices, today, sr.content, min_reduction=0, all_plans=True):
             if risk["kind"] in {"减持公告", "大规模减持"}:
                 plans.append(risk)
             elif risk["kind"] == "限售股解禁":
@@ -159,13 +178,20 @@ def review(candidates, today, fetch):
         risks.extend(unlock_risks)
         for notice in notices:
             title = notice["title"]
-            if notice["day"] < str(today - timedelta(days=90)) or RESOLVED.search(title):
+            if notice["day"] < str(today - timedelta(days=90)):
+                continue
+            if LITIGATION.search(title) and not re.search(r"(?:不存在|没有|无|未涉及|不涉及|尚未达到).{0,4}重大|未达到披露标准", title):
+                risks.append(dict(kind="重大诉讼或仲裁", day=notice["day"], detail=notice["day"] + " " + title))
+                continue
+            if RESOLVED.search(title):
                 continue
             if OTHER.search(title):
                 if re.search(r"被告|被申请人|本公司被诉|主要银行账户被冻结|被出具.*(?:否定|无法表示)意见|重大合同终止", title):
                     risks.append(dict(kind="重大公告", day=notice["day"], detail=notice["day"] + " " + title))
                 else:
                     notes.append(notice["day"] + " " + title)
+        if hk:
+            return code, (risks, notes, tips, unlock_tips)
         try:
             pledge = latest(fetch("pledge_stat", dict(ts_code=row["ts_code"], limit=4),
                                   fields="end_date,pledge_ratio"), asof, "end_date")
@@ -175,7 +201,7 @@ def review(candidates, today, fetch):
             elif ratio >= 30:
                 day = sr._fmt_ymd(pledge["end_date"])
                 risks.append(dict(kind="高质押风险", day=day, detail=f"{day} 累计质押占总股本 {ratio:.2f}%"))
-        except (RuntimeError, ValueError, TypeError):
+        except (RuntimeError, ValueError, TypeError, OSError, KeyError):
             notes.append("质押比例未核实")
         if not risks:
             try:

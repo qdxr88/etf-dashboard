@@ -82,7 +82,8 @@ def save(path, data):
     tmp.replace(path)
 
 
-def announcements(codes, today, *, fresh=False):
+def announcements(codes, today, *, fresh=False, hk=False):
+    fresh = fresh or hk
     codes = sorted(set(codes))
     if not codes:
         return {}
@@ -106,8 +107,8 @@ def announcements(codes, today, *, fresh=False):
             batch = missing[offset:offset+80]
 
             def page(n):
-                return request(INDEX, sr=-1, page_size=100, page_index=n, ann_type="A",
-                               stock_list=",".join(batch), begin_time=str(start), end_time=str(today))
+                return request(INDEX, sr=-1, page_size=100, page_index=n, ann_type="H" if hk else "A",
+                               stock_list=",".join(c.removesuffix(".HK") for c in batch), begin_time=str(start), end_time=str(today))
 
             first = page(1)
             total = first["total_hits"]
@@ -120,13 +121,15 @@ def announcements(codes, today, *, fresh=False):
                 raise ValueError("Incomplete announcement pages")
             for row in rows:
                 title = row["title"]
+                if hk:
+                    title = title.translate(str.maketrans("訴訟減計劃進展累計無關於結達標準", "诉讼减计划进展累计无关于结达标准"))
                 if not WATCH.search(title) and not (fresh and re.search(
                         r"强制平仓|违约处置|预计亏损|终止上市|重大合同终止|终止重大合同|解除.*合作协议|"
-                        r"重大诉讼|重大仲裁|主要银行账户被冻结|控股股东非经营性资金占用|"
+                        r"诉讼|仲裁|主要银行账户被冻结|控股股东非经营性资金占用|"
                         r"否定意见|无法表示意见|减持进展|(?:季度|半年[度]?|年度)报告$", title)):
                     continue
                 for security in row["codes"]:
-                    code = security["stock_code"]
+                    code = security["stock_code"] + (".HK" if hk else "")
                     if code in batch and re.fullmatch(r"AN[0-9]+", row["art_code"]):
                         items[code].append(dict(day=row["notice_date"][:10], title=title, id=row["art_code"]))
         merged = dict(cached_items, **items)
@@ -419,7 +422,7 @@ def evaluate_stock(code, name, notices, today, fetch_content=content, *, min_red
             pass
         near_notice = abs((today - notice_day).days) <= UNLOCK_WINDOW_DAYS
         near_unlock = unlock_day is not None and abs((today - unlock_day).days) <= UNLOCK_WINDOW_DAYS
-        if near_notice or near_unlock:
+        if near_unlock or (near_notice and (not all_plans or unlock_day is None)):
             detail = f"解禁公告 {notice_day}"
             if unlock_day:
                 detail += f" / 上市流通 {unlock_day}"
@@ -429,6 +432,7 @@ def evaluate_stock(code, name, notices, today, fetch_content=content, *, min_red
                 kind="限售股解禁",
                 day=str(unlock_day or notice_day),
                 notice_day=str(notice_day),
+                date_verified=unlock_day is not None,
                 title=title,
                 pct=pct,
                 detail=detail,

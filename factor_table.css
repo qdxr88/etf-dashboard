@@ -28,3 +28,8 @@
 :is(#duckhead-view,#stocks-view) .fac-low{color:#81dfad;font-weight:600}
 :is(#duckhead-view,#stocks-view) .fac-high{color:#ff9694;font-weight:600}
 :is(#duckhead-view,#stocks-view) .fac-sub{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+
+.factor-review{margin:8px 0 14px;font-size:13px}
+.factor-review summary{cursor:pointer;color:var(--accent)}
+.factor-review > div{max-height:290px;overflow:auto;margin-top:8px}
+.factor-review > div p{padding:7px 10px;margin:0;border-bottom:1px solid var(--line);line-height:1.6;overflow-wrap:anywhere}
