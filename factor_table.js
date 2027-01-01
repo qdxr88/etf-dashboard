@@ -105,6 +105,14 @@
     return true;
   }
 
+  function filterCaps(candidates, key) {
+    for (const option of capFilter.options) {
+      const label = option.dataset.label ||= option.textContent;
+      option.textContent = `${label}（${candidates.filter(r => matchCap(r, option.value)).length}）`;
+    }
+    return candidates.filter(r => matchCap(r, key));
+  }
+
   function bindFlowBars(tr, r) {
       for (const bar of tr.querySelectorAll('.fac-bars [data-day]')) {
         bar.onpointerenter = bar.onfocus = () => showFlow(r, bar);

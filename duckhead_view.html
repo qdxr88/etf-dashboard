@@ -170,9 +170,10 @@
   exportBtn.onclick = () => {
     if (!exportCodes.length) return;
     const fmt = exportFmt.value;
+    const capOpt = capFilter.options[capFilter.selectedIndex];
     const cond = (patternFilter.value ? '_' + patternFilter.value : '')
       + (scoreFilter.value ? '_≥' + scoreFilter.value + '分' : '')
-      + (capFilter.value ? '_' + capFilter.options[capFilter.selectedIndex].textContent.replace(/[（）\s]/g, '') : '')
+      + (capFilter.value ? '_' + (capOpt.dataset.label || capOpt.textContent).replace(/[（）\s]/g, '') : '')
       + (dualOnly.checked ? '_双边因子确认' : '');
     const file = new Blob([exportCodes.join('\r\n') + '\r\n'], {
       type: fmt === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8'
@@ -278,7 +279,6 @@
     if (dualCnt) dualCnt.textContent = '(' + rows.filter(r => dualSet.has(r.code)).length + ')';
     const candidates = rows.filter(r =>
       (!dualOnly.checked || dualSet.has(r.code)) &&
-      matchCap(r, capFilter.value) &&
       (!valuation || (r[valuation] != null && r[valuation] <= 30)) &&
       matchMarket(r) &&
       matchState(r) &&
@@ -286,7 +286,8 @@
       (!patternFilter.value || rowPats(r).includes(patternFilter.value)) &&
       [r.name, r.code, r.industry, ...(r.hot_sectors || []), ...rowPats(r)].join(' ').toLowerCase().includes(q)
     );
-    const filtered = filterFlows(candidates, flowFilter.value);
+    const flowFiltered = filterFlows(candidates, flowFilter.value);
+    const filtered = filterCaps(flowFiltered, capFilter.value);
     drawCharts(filtered, data);
     filtered.sort((a, b) => {
       if (sort === 'patterns') {
