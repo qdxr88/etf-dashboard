@@ -194,8 +194,17 @@ def fetch_tencent_quotes(symbols):
                 day_iso = f"{tstr[:4]}-{tstr[4:6]}-{tstr[6:8]}"
             if not day_iso or not price or price <= 0 or not op or op <= 0 or not hi or not lo or not vol_raw or vol_raw <= 0:
                 continue
+            extra_hk = {}
             if sym.startswith("hk"):
                 vol = vol_raw
+                pe_v = _safe_float(parts[39]) if len(parts) > 39 else None
+                pb_v = _safe_float(parts[58]) if len(parts) > 58 else None
+                tr_v = _safe_float(parts[59]) if len(parts) > 59 else None
+                extra_hk = dict(
+                    pe=round(pe_v, 2) if pe_v and pe_v > 0 else None,
+                    pb=round(pb_v, 2) if pb_v and pb_v > 0 else None,
+                    turnover=round(tr_v, 2) if tr_v and tr_v > 0 else None,
+                )
             else:
                 # qt.gtimg.cn reports STAR (688/689) volume in shares, main/SZ/BJ in lots (100 shares).
                 # Self-verify against parts[37] (amount in 万元) so units always match Tushare daily.vol (lots).
@@ -217,6 +226,7 @@ def fetch_tencent_quotes(symbols):
                 vol=vol,
                 cap=round(cap, 2) if cap and cap > 0 else None,
                 float_cap=round(fcap, 2) if fcap and fcap > 0 else (round(cap, 2) if cap and cap > 0 else None),
+                **extra_hk,
             )
         return out
 

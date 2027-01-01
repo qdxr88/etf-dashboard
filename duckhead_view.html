@@ -83,6 +83,7 @@
 <option value="65">≥ 65 分</option>
 <option value="60">≥ 60 分</option>
 </select>
+<label class="dual-filter-pill" title="仅显示同时入选「我的因子」与「Tushare因子」的标的"><input id="duck-dual-only" type="checkbox"> ✦ 双边因子确认 <span id="duck-dual-cnt"></span></label>
 <!-- TABLE_FILTERS -->
 <input id="duck-search" type="search" aria-label="搜索股票" placeholder="名称、代码、行业或条件">
 <label><input id="duck-extra" type="checkbox"> 更多指标</label>
@@ -117,10 +118,10 @@
   const find = selector => panel.querySelector(selector);
   const update = find('#duck-update'), meta = find('#duck-meta'), search = find('#duck-search');
   const marketFilter = find('#duck-market-filter');
-  const flowFilter = find('#duck-flow-filter'), valFilter = find('#duck-val-filter');
+  const flowFilter = find('#duck-flow-filter'), valFilter = find('#duck-val-filter'), capFilter = find('#duck-cap-filter');
   const flowTip = find('#duck-flow-tip'), extra = find('#duck-extra');
   const stateFilter = find('#duck-state-filter');
-  const patternFilter = find('#duck-pattern-filter'), scoreFilter = find('#duck-score-filter'), badge = find('#duck-badge');
+  const patternFilter = find('#duck-pattern-filter'), scoreFilter = find('#duck-score-filter'), dualOnly = find('#duck-dual-only'), dualCnt = find('#duck-dual-cnt'), badge = find('#duck-badge');
   const exportBtn = find('#duck-export'), exportFmt = find('#duck-format');
   const progressWrap = find('#duck-progress-wrap'), progressText = find('#duck-progress-text');
   const progressPct = find('#duck-progress-pct'), progressFill = find('#duck-progress-fill');
@@ -169,7 +170,10 @@
   exportBtn.onclick = () => {
     if (!exportCodes.length) return;
     const fmt = exportFmt.value;
-    const cond = (patternFilter.value ? '_' + patternFilter.value : '') + (scoreFilter.value ? '_≥' + scoreFilter.value + '分' : '');
+    const cond = (patternFilter.value ? '_' + patternFilter.value : '')
+      + (scoreFilter.value ? '_≥' + scoreFilter.value + '分' : '')
+      + (capFilter.value ? '_' + capFilter.options[capFilter.selectedIndex].textContent.replace(/[（）\s]/g, '') : '')
+      + (dualOnly.checked ? '_双边因子确认' : '');
     const file = new Blob([exportCodes.join('\r\n') + '\r\n'], {
       type: fmt === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8'
     });
@@ -270,7 +274,11 @@
     })[stateFilter.value];
     const minScore = scoreFilter.value ? Number(scoreFilter.value) : null;
     const valuation = {pe30:'pe_pct', ps30:'ps_pct', pb30:'pb_pct'}[valFilter.value];
+    const dualSet = new Set(data.dual_codes || []);
+    if (dualCnt) dualCnt.textContent = '(' + rows.filter(r => dualSet.has(r.code)).length + ')';
     const candidates = rows.filter(r =>
+      (!dualOnly.checked || dualSet.has(r.code)) &&
+      matchCap(r, capFilter.value) &&
       (!valuation || (r[valuation] != null && r[valuation] <= 30)) &&
       matchMarket(r) &&
       matchState(r) &&
@@ -298,7 +306,6 @@
     empty.hidden = filtered.length > 0 || !data.day;
     empty.textContent = rows.length ? '没有符合当前搜索或筛选条件的股票' : (data.day ? '本次全市场扫描暂无符合条件的标的' : '点击右上角「手动刷新全 A 股」开始扫描。');
 
-    const dualSet = new Set(data.dual_codes || []);
     find('tbody').replaceChildren(...filtered.map(r => {
       const tr = document.createElement('tr');
       const isDual = dualSet.has(r.code);
@@ -306,6 +313,16 @@
       for (const [key, , format] of columns) {
         const td = tr.insertCell(), val = r[key];
         td.textContent = val == null || val === '' ? '—' : format ? format(val) : val;
+        if (key === 'industry' && val) {
+          const indLink = document.createElement('a');
+          indLink.className = 'fac-link';
+          indLink.href = r.industry_url || ('https://so.eastmoney.com/web/s?keyword=' + encodeURIComponent(val));
+          indLink.target = '_blank';
+          indLink.rel = 'noopener';
+          indLink.textContent = val;
+          td.replaceChildren(indLink);
+          continue;
+        }
         if (key === 'ret1' || key === 'ret1m') td.innerHTML = fmtChange(val);
         if (key === 'price_pct') td.innerHTML = fmtPct(val);
         if (['pe_pct','ps_pct','pb_pct'].includes(key) && r.market !== 'HK')
@@ -415,7 +432,8 @@
   stateFilter.onchange = render;
   patternFilter.onchange = render;
   scoreFilter.onchange = render;
-  extra.onchange = flowFilter.onchange = valFilter.onchange = render;
+  dualOnly.onchange = render;
+  extra.onchange = flowFilter.onchange = valFilter.onchange = capFilter.onchange = render;
   search.oninput = render;
 
   async function load(force = false) {

@@ -8,6 +8,7 @@ from functools import lru_cache, partial
 from pathlib import Path
 from threading import Lock, Thread
 
+import numpy as np
 import requests
 
 import market_mcp
@@ -213,6 +214,372 @@ def _fetch_moneyflow_5d(latest_td: str):
                 lg_flow5=sum(lg5) if lg5 else None,
             )
     return flow1, flow3, flow5_stats
+
+
+def _fetch_hk_southbound_5d(latest_td: str, price_by_code: dict):
+    """Fetch 6 active settlement days of Tushare hk_hold (南向资金) to derive 1d/3d/5d net inflow (亿港币)."""
+    cpath = CACHE / f"hk_flow_{latest_td}.json"
+    cached = _load(cpath, None)
+    if isinstance(cached, dict) and cached.get("flow5_stats"):
+        return cached.get("flow1") or {}, cached.get("flow3") or {}, cached.get("flow5_stats") or {}
+
+    end_d = datetime.strptime(latest_td, "%Y%m%d").date()
+    hold_days = []  # newest first: [(td, {ts_code: vol})], skipping holiday duplicate snapshots
+    for delta in range(0, 25):
+        td = (end_d - timedelta(days=delta)).strftime("%Y%m%d")
+        rows = _ts_records("hk_hold", dict(trade_date=td, exchange="HK"), fields="ts_code,vol")
+        if len(rows) >= 200:
+            mp = {}
+            for r in rows:
+                ts = str(r.get("ts_code") or "").strip().upper()
+                v = _f(r.get("vol"))
+                if ts.endswith(".HK") and v is not None and v >= 0:
+                    mp[ts] = v
+            if hold_days:
+                # Skip holiday carryover snapshots where >= 90% of stocks have zero change
+                prev_td, prev_mp = hold_days[-1]
+                common = set(mp) & set(prev_mp)
+                changed = sum(1 for k in common if mp[k] != prev_mp[k])
+                if common and changed / len(common) < 0.10:
+                    # Keep the earlier date's snapshot (drop the duplicate holiday carryover date)
+                    hold_days[-1] = (td, mp)
+                    continue
+            hold_days.append((td, mp))
+            if len(hold_days) >= 6:
+                break
+
+    if len(hold_days) < 2:
+        return {}, {}, {}
+
+    # Compute daily southbound net inflow = (vol_t - vol_{t-1}) * price / 1e8 (亿 HKD)
+    day_maps = []  # newest first
+    flow_dates = []
+    details = {}
+    for i in range(len(hold_days) - 1):
+        td_cur, mp_cur = hold_days[i]
+        _, mp_prev = hold_days[i + 1]
+        dmap = {}
+        for ts, v_cur in mp_cur.items():
+            v_prev = mp_prev.get(ts)
+            px = price_by_code.get(ts)
+            if v_prev is None or not px or px <= 0:
+                continue
+            dvol = v_cur - v_prev
+            amt_yi = dvol * px / 1e8
+            dmap[ts] = round(amt_yi, 4)
+            details[td_cur, ts] = dict(net_vol=round(dvol / 100.0, 0))
+        day_maps.append(dmap)
+        flow_dates.append(td_cur)
+
+    flow1 = day_maps[0] if day_maps else {}
+    flow3 = {}
+    flow5_stats = {}
+    all_codes = set().union(*day_maps) if day_maps else set()
+    for ts in all_codes:
+        vals3 = [m[ts] for m in day_maps[:3] if ts in m]
+        if vals3:
+            flow3[ts] = sum(vals3)
+        vals5 = [m[ts] for m in day_maps if ts in m]
+        if vals5:
+            flow5_stats[ts] = dict(
+                flow_days=[(td, mp.get(ts), details.get((td, ts)))
+                           for td, mp in zip(reversed(flow_dates), reversed(day_maps))],
+                flow5=sum(vals5),
+                pos_days=sum(1 for v in vals5 if v > 0),
+                lg_flow5=sum(vals5),
+            )
+    if flow5_stats:
+        _save(cpath, dict(flow1=flow1, flow3=flow3, flow5_stats=flow5_stats))
+    return flow1, flow3, flow5_stats
+
+
+def _ema_series(arr, span):
+    alpha = 2.0 / (span + 1.0)
+    out = np.empty(len(arr), dtype=float)
+    out[0] = arr[0]
+    for i in range(1, len(arr)):
+        out[i] = alpha * arr[i] + (1.0 - alpha) * out[i - 1]
+    return out
+
+
+def _rsi_wilder(closes, period):
+    if len(closes) <= period:
+        return None
+    diff = np.diff(closes)
+    gain = np.where(diff > 0, diff, 0.0)
+    loss = np.where(diff < 0, -diff, 0.0)
+    avg_g = float(gain[:period].mean())
+    avg_l = float(loss[:period].mean())
+    for i in range(period, len(diff)):
+        avg_g = (avg_g * (period - 1) + float(gain[i])) / period
+        avg_l = (avg_l * (period - 1) + float(loss[i])) / period
+    if avg_l <= 1e-12:
+        return 100.0 if avg_g > 0 else 50.0
+    rs = avg_g / avg_l
+    return 100.0 - 100.0 / (1.0 + rs)
+
+
+def _compute_hk_factors(bars, vol_map, quote, *, half_day_scale=1.0):
+    """Compute stk_factor_pro-equivalent technical factors, 10d vol trend, and 2y price metrics for one HK stock."""
+    if not bars or len(bars) < 62:
+        return None, None, None, None
+    days = [str(b[0]) for b in bars]
+    c = np.array([float(b[2]) for b in bars], dtype=float)
+    h = np.array([float(b[3]) for b in bars], dtype=float)
+    l = np.array([float(b[4]) for b in bars], dtype=float)
+    v = np.array([float(vol_map.get(d) or 0.0) for d in days], dtype=float)
+    n = len(c)
+    close = float(c[-1])
+    prev_close = float(c[-2])
+    if close <= 0 or prev_close <= 0 or not np.all(v[-10:] > 0):
+        return None, None, None, None
+
+    if half_day_scale > 1.0:
+        v = v.copy()
+        v[-1] *= half_day_scale
+
+    pct_chg = (close / prev_close - 1.0) * 100.0
+    prior5_v = float(v[-6:-1].mean())
+    vr = float(v[-1]) / prior5_v if prior5_v > 0 else 0.0
+    ma5 = float(c[-5:].mean())
+    ma20 = float(c[-20:].mean())
+    ma60 = float(c[-60:].mean())
+
+    # MACD (12, 26, 9)
+    ema12 = _ema_series(c, 12)
+    ema26 = _ema_series(c, 26)
+    dif_arr = ema12 - ema26
+    dea_arr = _ema_series(dif_arr, 9)
+    dif = float(dif_arr[-1])
+    dea = float(dea_arr[-1])
+    macd = 2.0 * (dif - dea)
+
+    # KDJ (9, 3, 3)
+    k_val, d_val = 50.0, 50.0
+    for i in range(max(8, n - 60), n):
+        lo9 = float(l[i - 8:i + 1].min())
+        hi9 = float(h[i - 8:i + 1].max())
+        rsv = 50.0 if hi9 <= lo9 else (float(c[i]) - lo9) / (hi9 - lo9) * 100.0
+        k_val = (2.0 * k_val + rsv) / 3.0
+        d_val = (2.0 * d_val + k_val) / 3.0
+
+    rsi6 = _rsi_wilder(c[-90:], 6)
+    rsi12 = _rsi_wilder(c[-90:], 12)
+
+    # BOLL (20, 2)
+    std20 = float(c[-20:].std(ddof=1))
+    bm = ma20
+    bu = bm + 2.0 * std20
+    bl = bm - 2.0 * std20
+    bias20 = (close / ma20 - 1.0) * 100.0 if ma20 > 0 else None
+
+    # CCI (14)
+    tp = (h + l + c) / 3.0
+    tp14 = tp[-14:]
+    tp_ma = float(tp14.mean())
+    mad = float(np.abs(tp14 - tp_ma).mean())
+    cci = (float(tp[-1]) - tp_ma) / (0.015 * mad) if mad > 1e-12 else 0.0
+
+    # Downdays
+    downdays = 0
+    for i in range(n - 1, 0, -1):
+        if c[i] < c[i - 1]:
+            downdays += 1
+        else:
+            break
+
+    # MFI (14)
+    tp_w = tp[-15:]
+    rmf = tp_w[1:] * v[-14:]
+    tp_diff = np.diff(tp_w)
+    pos_mf = float(rmf[tp_diff > 0].sum())
+    neg_mf = float(rmf[tp_diff < 0].sum())
+    mfi = 100.0 if neg_mf <= 1e-12 else (100.0 - 100.0 / (1.0 + pos_mf / neg_mf))
+
+    # 10d volume trend (matching _fetch_vol_trend_10d)
+    prior_v = float(v[-9:-4].mean())
+    recent_v = float(v[-4:].mean())
+    vol_step = (recent_v / prior_v) if prior_v > 0 else None
+    max_vr_4d = (float(v[-4:].max()) / prior_v) if prior_v > 0 else None
+    ret10 = ((close / float(c[-10]) - 1.0) * 100.0) if float(c[-10]) > 0 else None
+    chgs10 = np.diff(c[-11:])
+    vols10 = v[-10:]
+    up_vs = vols10[chgs10 > 0]
+    dn_vs = vols10[chgs10 < 0]
+    if len(up_vs) and len(dn_vs):
+        up_dn = float(up_vs.mean()) / float(dn_vs.mean())
+    elif len(up_vs):
+        up_dn = 1.5
+    else:
+        up_dn = 0.0
+    vol_trend = dict(
+        vol_step=round(vol_step, 2) if vol_step is not None else None,
+        max_vr_4d=round(max_vr_4d, 2) if max_vr_4d is not None else None,
+        ret10=round(ret10, 2) if ret10 is not None else None,
+        up_dn_ratio=round(up_dn, 2),
+    )
+
+    # 2-year price percentile & trailing 1-month return
+    price_pct = round(100.0 * float((c <= close).mean()), 1)
+    end_d = date.fromisoformat(days[-1])
+    prev_m = end_d.replace(day=1) - timedelta(days=1)
+    cutoff = prev_m.replace(day=min(end_d.day, prev_m.day)).isoformat()
+    base_idx = max((i for i, d in enumerate(days) if d <= cutoff), default=None)
+    ret1m = round((close / float(c[base_idx]) - 1.0) * 100.0, 2) if base_idx is not None and c[base_idx] > 0 else None
+
+    item = dict(
+        close=close,
+        pct_chg=pct_chg,
+        turnover_rate=quote.get("turnover"),
+        volume_ratio=vr,
+        pe_ttm=quote.get("pe"),
+        pb=quote.get("pb"),
+        ps_ttm=None,
+        ma_qfq_5=ma5,
+        ma_qfq_20=ma20,
+        ma_qfq_60=ma60,
+        macd_dif_qfq=dif,
+        macd_dea_qfq=dea,
+        macd_qfq=macd,
+        kdj_k_qfq=k_val,
+        kdj_d_qfq=d_val,
+        rsi_qfq_6=rsi6,
+        rsi_qfq_12=rsi12,
+        boll_upper_qfq=bu,
+        boll_mid_qfq=bm,
+        boll_lower_qfq=bl,
+        bias2_qfq=bias20,
+        cci_qfq=cci,
+        downdays=downdays,
+        mfi_qfq=mfi,
+    )
+    return item, vol_trend, price_pct, ret1m
+
+
+def _scan_hk_factor_candidates(today: date, latest_td: str, day_iso: str):
+    """Scan liquid HK main-board stocks using local 2y bars + Tushare hk_hold southbound flow."""
+    try:
+        import duckhead_screen as ds
+    except Exception:
+        return [], 0
+
+    hk_list = ds.fetch_hk_universe(day_iso)
+    if not hk_list:
+        return [], 0
+    _set_progress(f"正在拉取港股实时行情与南向资金（hk_hold）…", 52)
+    quotes = ds.fetch_tencent_quotes([s["symbol"] for s in hk_list])
+    price_by_code = {
+        s["code"]: quotes[s["symbol"]]["price"]
+        for s in hk_list
+        if s["symbol"] in quotes and (quotes[s["symbol"]].get("price") or 0) > 0
+    }
+    hk_f1, hk_f3, hk_f5 = _fetch_hk_southbound_5d(latest_td, price_by_code)
+
+    active = []
+    for s in hk_list:
+        q = quotes.get(s["symbol"])
+        if not q:
+            continue
+        cap = q.get("cap") or 0.0
+        fcap = q.get("float_cap") or cap
+        px = q.get("price") or 0.0
+        vol = q.get("vol") or 0.0
+        # Liquid HK main-board: 30-5000B HKD cap, >=1 HKD, daily dollar turnover >= 5M HKD
+        if 30.0 <= cap < 5000.0 and fcap >= 30.0 and px >= 1.0 and (px * vol) >= 5_000_000.0:
+            active.append((s, q))
+
+    if not active:
+        return [], len(hk_list)
+
+    # HK half-days (e.g. Christmas Eve 12-24, New Year's Eve 12-31) trade morning session only -> normalize last-bar pace
+    sample_day = active[0][1].get("day", "")
+    half_day_scale = 1.8 if sample_day[5:] in ("12-24", "12-31") else 1.0
+
+    start_2y = today - timedelta(days=740)
+    bars_dir = ds.BARS_DIR
+    bars_dir.mkdir(parents=True, exist_ok=True)
+    _set_progress(f"正在计算 {len(active)} 只活跃港股技术因子与南向资金共振…", 56)
+
+    def _eval_one(pair):
+        s, q = pair
+        code, name = s["code"], s["name"]
+        qday = q["day"]
+        cp = bars_dir / ("hk_" + code[:-3] + ".json")
+        cd = None
+        if cp.exists():
+            try:
+                cached = json.loads(cp.read_bytes())
+                if cached.get("adjusted"):
+                    last_d = cached["adjusted"][-1][0]
+                    if (date.fromisoformat(qday) - date.fromisoformat(last_d)).days <= 4:
+                        cd = cached
+            except (OSError, ValueError):
+                cd = None
+        if cd is None:
+            try:
+                cd = ds.download_hk_two_year(code, start_2y)
+                ds.save(cp, cd)
+            except Exception:
+                return None
+        bars_live, vol_live = ds._overlay_live_bar(cd["adjusted"], cd.get("volume") or {}, q)
+        if not bars_live:
+            return None
+        item, vt, price_pct, ret1m = _compute_hk_factors(bars_live, vol_live, q, half_day_scale=half_day_scale)
+        if not item:
+            return None
+        f1 = round(hk_f1[code], 2) if code in hk_f1 else None
+        f3 = round(hk_f3[code], 2) if code in hk_f3 else None
+        f5_info = hk_f5.get(code)
+        combos, metrics = _evaluate_factor_combos(item, f1, f3, f5_info, vt)
+        if not combos:
+            return None
+        return dict(
+            code=code,
+            ts_code=code,
+            name=name,
+            industry="港股",
+            market="HK",
+            list_date=s.get("list_date") or "",
+            date=bars_live[-1][0],
+            price=round(item["close"], 2),
+            ret1=round(item["pct_chg"], 2),
+            turnover=round(q["turnover"], 2) if q.get("turnover") is not None else None,
+            volume_ratio=round(item["volume_ratio"], 2),
+            cap=round(q["cap"], 2) if q.get("cap") is not None else None,
+            float_cap=round(q["float_cap"], 2) if q.get("float_cap") is not None else None,
+            pe=q.get("pe"),
+            ps=None,
+            pb=q.get("pb"),
+            price_pct=price_pct,
+            ret1m=ret1m,
+            pe_pct=None,
+            ps_pct=None,
+            pb_pct=None,
+            flow1=f1,
+            flow3=f3,
+            flow_days=(f5_info or {}).get("flow_days", []),
+            flow=f1,
+            patterns=combos,
+            pick=True,
+            retained=False,
+            watch_only=False,
+            entry_day=bars_live[-1][0],
+            **metrics,
+        )
+
+    hk_candidates = []
+    with ThreadPoolExecutor(8) as pool:
+        for res in pool.map(_eval_one, active):
+            if res:
+                hk_candidates.append(res)
+
+    hk_candidates.sort(key=lambda r: (
+        -len(r.get("patterns") or []),
+        -(r.get("flow1") if r.get("flow1") is not None else -999.0),
+        -(r.get("flow3") if r.get("flow3") is not None else -999.0),
+        r["code"],
+    ))
+    return hk_candidates[:40], len(active)
 
 
 def _fetch_vol_trend_10d(latest_td: str):
@@ -536,6 +903,7 @@ def build(force=False):
             ts_code=ts,
             name=name,
             industry=info.get("industry") or "—",
+            market="A",
             date=day_iso,
             price=round(close, 2),
             ret1=round(_f(item.get("pct_chg")) or 0.0, 2),
@@ -558,7 +926,7 @@ def build(force=False):
             **metrics,
         ))
 
-    # Keep top 120 highest-conviction candidates before risk & 2y valuation enrichment so runtime stays fast (~15s)
+    # Keep top 120 A-share + top 40 HK highest-conviction candidates before risk & valuation enrichment
     candidates.sort(key=lambda r: (
         -len(r.get("patterns") or []),
         -(r.get("flow1") if r.get("flow1") is not None else -999.0),
@@ -566,30 +934,33 @@ def build(force=False):
         r["code"],
     ))
     candidates = candidates[:120]
+    hk_candidates, hk_scanned = _scan_hk_factor_candidates(today, latest_td, day_iso)
+    candidates.extend(hk_candidates)
 
-    _set_progress(f"正在复核 {len(candidates)} 只候选股的减持、解禁、质押、公告及经营情况…", 62)
+    _set_progress(f"正在复核 {len(candidates)} 只候选股（A+港股）的减持、解禁、质押、公告及经营情况…", 65)
     safe_rows, excluded = review_candidates(candidates, today)
 
-    # Compute 2-year PE/PS/PB historical percentiles for surviving picks (7-day cached per stock)
+    # Compute 2-year PE/PS/PB historical percentiles for surviving A-share picks (HK already has 2y price_pct/ret1m)
     _set_progress(f"正在计算 {len(safe_rows)} 只标的近 2 年股价及估值分位…", 78)
     def _enrich_val(r):
-        r["price_pct"], r["ret1m"] = _price_metrics(r["ts_code"], latest_td)
-        pe_p, ps_p, pb_p = _val_percentile_one(r["code"], r["ts_code"], latest_td, r["pe"], r["ps"], r["pb"])
-        r["pe_pct"] = pe_p
-        r["ps_pct"] = ps_p
-        r["pb_pct"] = pb_p
-        # Bonus 6th factor combo: 低分位逆向布局 (2-year valuation bottom <= 25% + 3d net inflow >= 0.3亿)
-        valid_vp = [v for v in (pe_p, ps_p, pb_p) if v is not None]
-        if valid_vp and min(valid_vp) <= 25.0 and (r.get("flow3") or 0) >= 0.3 and (r.get("rsi12") or 50) <= 65.0:
-            if "低分位逆向布局" not in r["patterns"]:
-                r["patterns"].append("低分位逆向布局")
+        if r.get("market") != "HK":
+            r["price_pct"], r["ret1m"] = _price_metrics(r["ts_code"], latest_td)
+            pe_p, ps_p, pb_p = _val_percentile_one(r["code"], r["ts_code"], latest_td, r["pe"], r["ps"], r["pb"])
+            r["pe_pct"] = pe_p
+            r["ps_pct"] = ps_p
+            r["pb_pct"] = pb_p
+            # Bonus 7th factor combo: 低分位逆向布局 (2-year valuation bottom <= 25% + 3d net inflow >= 0.3亿)
+            valid_vp = [v for v in (pe_p, ps_p, pb_p) if v is not None]
+            if valid_vp and min(valid_vp) <= 25.0 and (r.get("flow3") or 0) >= 0.3 and (r.get("rsi12") or 50) <= 65.0:
+                if "低分位逆向布局" not in r["patterns"]:
+                    r["patterns"].append("低分位逆向布局")
         r["factor_score"] = _compute_factor_score(r)
         return r
 
     with ThreadPoolExecutor(5) as pool:
         selected = list(pool.map(_enrich_val, safe_rows))
     _set_progress("正在核对同日筹码分布…", 95)
-    _attach_chips(selected, latest_td)
+    _attach_chips([r for r in selected if r.get("market") != "HK"], latest_td)
 
     selected.sort(key=lambda r: (
         -len(r.get("patterns") or []),
@@ -600,12 +971,12 @@ def build(force=False):
 
     report = dict(
         day=day_iso,
-        universe=len(factor_rows),
-        scanned=len(factor_rows),
+        universe=len(factor_rows) + hk_scanned,
+        scanned=len(factor_rows) + hk_scanned,
         selected=selected,
         risk_excluded_count=len(excluded),
         risk_excluded=excluded,
-        source="Tushare stk_factor_pro + moneyflow + daily_basic",
+        source="Tushare stk_factor_pro + moneyflow + daily_basic + 港股(hk_daily/hk_hold)",
         updated=now.strftime("%Y-%m-%d %H:%M"),
     )
     _save(REPORT, report)

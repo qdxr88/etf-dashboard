@@ -91,6 +91,20 @@
     return candidates.filter(matches[key]);
   }
 
+  function matchCap(r, key) {
+    if (!key) return true;
+    const cap = r.cap;
+    if (cap == null || !Number.isFinite(cap)) return false;
+    if (key === 'lt100') return cap < 100;
+    if (key === '100_300') return cap >= 100 && cap <= 300;
+    if (key === '300_500') return cap > 300 && cap <= 500;
+    if (key === '500_1000') return cap > 500 && cap <= 1000;
+    if (key === 'ge1000') return cap >= 1000;
+    if (key === 'le300') return cap <= 300;
+    if (key === 'le500') return cap <= 500;
+    return true;
+  }
+
   function bindFlowBars(tr, r) {
       for (const bar of tr.querySelectorAll('.fac-bars [data-day]')) {
         bar.onpointerenter = bar.onfocus = () => showFlow(r, bar);

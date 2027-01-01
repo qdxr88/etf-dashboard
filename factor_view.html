@@ -37,9 +37,9 @@
 <header>
   <div>
     <h1>Tushare因子</h1>
-    <p>完全基于 Tushare 预计算专业因子（<code>stk_factor_pro</code> + <code>moneyflow</code> + 2 年估值分位）· 每日 15:30 自动更新 · 悬停股票可看近 180 日 K 线</p>
+    <p>A 股（<code>stk_factor_pro</code> + <code>moneyflow</code> + 2 年估值分位）+ 港股（<code>hk_daily</code> + 南向资金 <code>hk_hold</code>）全市场筛选 · 工作日 15:30 自动更新 · 悬停股票可看近 180 日 K 线</p>
   </div>
-  <button type="button" id="fac-refresh">↻ 刷新 Tushare 因子</button>
+  <button type="button" id="fac-refresh">↻ 刷新 Tushare 因子(A+港股)</button>
 </header>
 <p id="fac-meta" role="status">正在加载 Tushare 因子筛选结果…</p>
 <details id="fac-review" class="factor-review" hidden>
@@ -54,6 +54,11 @@
 <div class="sheet">
   <div class="toolbar">
     <span id="fac-badge">入选 0</span>
+    <select id="fac-market-filter" aria-label="按市场筛选">
+      <option value="">全部市场(A+港股)</option>
+      <option value="A">仅 A 股</option>
+      <option value="HK">仅港股</option>
+    </select>
     <select id="fac-combo-filter" aria-label="按因子组合筛选">
       <option value="">全部因子组合</option>
       <option value="__multi__">★ 多因子共振（≥2 项）</option>
@@ -65,6 +70,7 @@
       <option value="底部吸筹缓放量">底部吸筹缓放量</option>
       <option value="低分位逆向布局">低分位逆向布局</option>
     </select>
+    <label class="dual-filter-pill" title="仅显示同时入选「我的因子」与「Tushare因子」的标的"><input id="fac-dual-only" type="checkbox"> ✦ 双边因子确认 <span id="fac-dual-cnt"></span></label>
     <!-- TABLE_FILTERS -->
     <input id="fac-search" type="search" placeholder="搜索代码、名称、行业或因子">
     <span class="muted" id="fac-total" aria-live="polite"></span>
@@ -96,7 +102,7 @@
   <summary>Tushare 因子组合说明与更新机制</summary>
   <p><b>完全独立于自定义 K 线体态策略</b>　本页直接读取 Tushare <code>stk_factor_pro</code> 预计算专业因子、<code>moneyflow</code>（1 日/3 日主力资金净流入）与 <code>daily_basic</code>（近 2 年 PE_TTM / PS_TTM / PB 历史分位），工作日 <b>15:30</b> 自动刷新一次（并自动归档至「选妃回测」页追踪 T+1~T+5 表现）。</p>
   <p><b>7 大因子组合（可全看或单独筛选）</b>：① <b>布林收口变盘</b>（BOLL 带宽 ≤ 11% + 站上中轨 + MACD 红柱 + 温和放量）；② <b>超卖九转拐头</b>（连跌 ≥ 5 天 / RSI6 &lt; 22 / KDJ-J &lt; 5 + 乖离率/CCI 极值 + 止跌企稳）；③ <b>MACD低位金叉</b>（DIF &gt; DEA 贴近零轴 + 站上 MA20 + KDJ 未超买）；④ <b>低估值资金共振</b>（0 &lt; PE ≤ 35、0 &lt; PB ≤ 3.5 + 1日与3日双净流入 + RSI12 健康区间）；⑤ <b>多头趋势加速</b>（MA5 &gt; MA20 &gt; MA60 + MACD 红柱 + 资金净流入）；⑥ <b>底部吸筹缓放量</b>（股价紧贴 MA20/MA60 且布林收窄 ≤ 16%、近 10 日涨幅温和未追高、近 4 日均量较前 5 日温和放大 1.2–2.35 倍且无单日暴量脉冲、涨日量大于跌日量 + 近 5 日主力/大单持续净流入）；⑦ <b>低分位逆向布局</b>（PE/PS/PB 任一处于近 2 年 ≤ 25% 低分位 + 3日净流入 ≥ 0.3 亿）。</p>
-  <p><b>基础筛选</b>　排除 ST/退市、股价 &lt; 5 元、换手 &lt; 0.5%、总市值 &lt; 30 亿或 ≥ 5000 亿、流通市值 &lt; 35 亿的股票。</p>
+  <p><b>基础筛选</b>　A 股排除 ST/退市、股价 &lt; 5 元、换手 &lt; 0.5%、总市值 &lt; 30 亿或 ≥ 5000 亿、流通市值 &lt; 35 亿；港股覆盖主板 30–5000 亿港币活跃标的（股价 ≥ 1 港币，资金流按 Tushare <code>hk_hold</code> 南向资金每日持股变化计算，上市满一年解禁前后 30 天剔除）。</p>
   <p><b>利空复核</b>　每次刷新重新核查。近 90 天披露重大诉讼或重大仲裁的剔除。前后 30 天内，减持计划比例或窗口内累计减持比例达到 0.5% 时剔除，两者不重复相加；低于 0.5% 或比例未确认时不剔除，仅提醒并列入「保留待核对」（终止/中止减持、终止定增/协议转让不作利空剔除）。前后 30 天内，同日限售股解禁合计低于总股本 0.1% 时仅提示，达到 0.1% 时剔除，解禁日期或比例未确认时仅提示。另核对累计质押占总股本 ≥ 30%、立案处罚、司法冻结等公告。</p>
   <p><b>经营情况</b>　最新财报归母净利润累计同比下降 ≥ 35% 或单季下降 ≥ 40% 时，核对同期报告及业绩预告。仅在披露支持公司自身经营恶化时剔除。单纯亏损、营收下降或行业周期波动均保留。原因不明或资料缺失会列为待核对。</p>
 </details>
@@ -109,8 +115,8 @@
   const refreshBtn = find('#fac-refresh'), meta = find('#fac-meta');
   const progWrap = find('#fac-progress-wrap'), progText = find('#fac-progress-text');
   const progPct = find('#fac-progress-pct'), progFill = find('#fac-progress-fill');
-  const badge = find('#fac-badge'), comboFilter = find('#fac-combo-filter');
-  const flowFilter = find('#fac-flow-filter'), valFilter = find('#fac-val-filter');
+  const badge = find('#fac-badge'), marketFilter = find('#fac-market-filter'), comboFilter = find('#fac-combo-filter'), dualOnly = find('#fac-dual-only'), dualCnt = find('#fac-dual-cnt');
+  const flowFilter = find('#fac-flow-filter'), valFilter = find('#fac-val-filter'), capFilter = find('#fac-cap-filter');
   const search = find('#fac-search'), totalEl = find('#fac-total');
   const exportBtn = find('#fac-export'), exportFmt = find('#fac-format');
   const theadRow = find('#fac-head'), tbody = find('#fac-body'), emptyEl = find('#fac-empty');
@@ -157,7 +163,9 @@
   exportBtn.onclick = () => {
     if (!exportCodes.length) return;
     const fmt = exportFmt.value;
-    const tag = comboFilter.value ? '_' + comboFilter.value.replace(/__/g, '') : '';
+    const tag = (comboFilter.value ? '_' + comboFilter.value.replace(/__/g, '') : '')
+      + (capFilter.value ? '_' + capFilter.options[capFilter.selectedIndex].textContent.replace(/[（）\s]/g, '') : '')
+      + (dualOnly.checked ? '_双边因子确认' : '');
     const file = new Blob([exportCodes.join('\r\n') + '\r\n'], {
       type: fmt === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8'
     });
@@ -267,8 +275,14 @@
       else th.removeAttribute('aria-sort');
     });
     const q = search.value.trim().toLowerCase();
-    const cVal = comboFilter.value, fVal = flowFilter.value, vVal = valFilter.value;
+    const mVal = marketFilter.value, cVal = comboFilter.value, fVal = flowFilter.value, vVal = valFilter.value, capVal = capFilter.value;
+    const dualSet = new Set(data.dual_codes || []);
+    if (dualCnt) dualCnt.textContent = '(' + rows.filter(r => dualSet.has(r.code)).length + ')';
     const candidates = rows.filter(r => {
+      const mkt = r.market || (String(r.code || '').endsWith('.HK') ? 'HK' : 'A');
+      if (mVal && mkt !== mVal) return false;
+      if (dualOnly.checked && !dualSet.has(r.code)) return false;
+      if (!matchCap(r, capVal)) return false;
       const pats = r.patterns || [];
       if (cVal === '__multi__' && pats.length < 2) return false;
       if (cVal && cVal !== '__multi__' && !pats.includes(cVal)) return false;
@@ -293,32 +307,39 @@
       return direction * (typeof x === 'string' ? x.localeCompare(y, 'zh-CN') : x - y) || a.code.localeCompare(b.code);
     });
 
-    exportCodes = [...new Set(filtered.map(r => r.code).filter(c => /^\d{6}$/.test(c)))];
+    exportCodes = [...new Set(filtered.map(r => r.code).filter(c => /^(\d{6}|\d{5}\.HK)$/i.test(c)))];
     exportBtn.disabled = !exportCodes.length;
     totalEl.textContent = `显示 ${filtered.length} / ${rows.length} 只`;
     emptyEl.hidden = filtered.length > 0 || !data.day;
     emptyEl.textContent = rows.length ? '没有符合当前筛选条件的标的' : '暂无因子筛选数据，点击右上角「刷新 Tushare 因子」运行。';
 
-    const dualSet = new Set(data.dual_codes || []);
     tbody.replaceChildren(...filtered.map(r => {
       const tr = document.createElement('tr');
       const isDual = dualSet.has(r.code);
       if (isDual) tr.classList.add('dual-hit');
-      const url = `https://finance.baidu.com/stock/ab-${r.code}`;
+      const hkMatch = /^(\d{5})\.HK$/i.exec(r.code || '');
+      const url = hkMatch ? `https://finance.baidu.com/stock/hk-${hkMatch[1]}` : `https://finance.baidu.com/stock/ab-${r.code}`;
       const tagsHtml = (r.patterns || []).map(p => `<span class="fac-tag">${p}</span>`).join('');
       const dualHtml = isDual ? '<span class="dual-badge" title="同时入选「我的因子」与「Tushare因子」">✦ 双因子共振</span>' : '';
+      const indHtml = r.industry
+        ? `<a class="fac-link" href="${r.industry_url || ('https://so.eastmoney.com/web/s?keyword=' + encodeURIComponent(r.industry))}" target="_blank" rel="noopener">${r.industry}</a>`
+        : '—';
+      const isHk = !!hkMatch || r.market === 'HK';
+      const peHtml = isHk ? (r.pe != null ? `${r.pe.toFixed(1)}<span class="fac-sub">港股最新</span>` : '—') : fmtValPct(r.pe, r.pe_pct);
+      const psHtml = isHk ? '—' : fmtValPct(r.ps, r.ps_pct);
+      const pbHtml = isHk ? (r.pb != null ? `${r.pb.toFixed(2)}<span class="fac-sub">港股最新</span>` : '—') : fmtValPct(r.pb, r.pb_pct);
       tr.innerHTML = `
-        <td><strong><a class="fac-link" href="${url}" target="_blank" rel="noopener">${r.name}</a></strong><button type="button" class="fac-kbtn">180日K线</button>${dualHtml}<span class="fac-sub">${r.code} · 市值 ${r.cap != null ? r.cap.toFixed(0) + '亿' : '—'}</span></td>
-        <td>${r.industry || '—'}</td>
+        <td><strong><a class="fac-link" href="${url}" target="_blank" rel="noopener">${r.name}</a></strong><button type="button" class="fac-kbtn">180日K线</button>${dualHtml}<span class="fac-sub">${r.code} · 市值 ${r.cap != null ? r.cap.toFixed(0) + (isHk ? '亿HK$' : '亿') : '—'}</span></td>
+        <td>${indHtml}</td>
         <td class="fac-score">${r.factor_score != null ? r.factor_score.toFixed(1) : '—'}</td>
         <td class="fac-tags">${tagsHtml || '—'}</td>
         <td class="fac-chip"></td>
         <td>${fmtChange(r.ret1)}</td>
         <td>${fmtChange(r.ret1m)}</td>
         <td>${fmtPct(r.price_pct)}</td>
-        <td>${fmtValPct(r.pe, r.pe_pct)}</td>
-        <td>${fmtValPct(r.ps, r.ps_pct)}</td>
-        <td>${fmtValPct(r.pb, r.pb_pct)}</td>
+        <td>${peHtml}</td>
+        <td>${psHtml}</td>
+        <td>${pbHtml}</td>
         <td>${flowBars(r.flow_days)}</td>`;
       renderChip(tr.querySelector('.fac-chip'), r);
       const kbtn = tr.querySelector('.fac-kbtn');
@@ -345,9 +366,12 @@
     if (resetScroll) find('.table-wrap').scrollTop = 0;
   }
 
+  marketFilter.onchange = () => render(true);
   comboFilter.onchange = () => render(true);
+  dualOnly.onchange = () => render(true);
   flowFilter.onchange = () => render(true);
   valFilter.onchange = () => render(true);
+  capFilter.onchange = () => render(true);
   search.oninput = () => render(true);
 
   async function load(force = false) {

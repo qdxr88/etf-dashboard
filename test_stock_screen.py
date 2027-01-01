@@ -1100,6 +1100,30 @@ class StockScreenTest(unittest.TestCase):
         sig_broken = stock_screen.signals(broken, vol, "300253")
         self.assertNotIn(stock_patterns.BOTTOM_YANG_SHRINK_PULLBACK, sig_broken["patterns"])
 
+    def test_hk_tushare_factor_computation(self):
+        import pandas as pd
+        import tushare_factor_screen as tfs
+        days = [d.date().isoformat() for d in pd.bdate_range("2026-06-01", periods=90)]
+        bars, vol = [], {}
+        for i, day in enumerate(days):
+            wiggle = 0.25 if i % 3 != 0 else -0.20
+            base = 20.0 + 0.05 * i + wiggle
+            if i == 89:
+                base = bars[-1][2] * 1.025
+            bars.append([day, base * 0.995, base, base * 1.01, base * 0.99])
+            vol[day] = 1_000_000.0 * (1.8 if i >= 86 else 1.0)
+        q = dict(pe=14.5, pb=1.8, turnover=1.2, cap=220.0, float_cap=200.0)
+        item, vt, price_pct, ret1m = tfs._compute_hk_factors(bars, vol, q)
+        self.assertIsNotNone(item)
+        self.assertGreater(item["ma_qfq_5"], item["ma_qfq_20"])
+        self.assertGreater(item["ma_qfq_20"], item["ma_qfq_60"])
+        self.assertGreater(item["macd_qfq"], 0)
+        self.assertGreater(vt["vol_step"], 1.5)
+        self.assertGreater(price_pct, 85.0)
+        self.assertGreater(ret1m, 0.0)
+        combos, _ = tfs._evaluate_factor_combos(item, 0.25, 0.50, dict(flow5=0.8, lg_flow5=0.8, pos_days=4), vt)
+        self.assertTrue(any(c in combos for c in ("多头趋势加速", "低估值资金共振")), f"got combos={combos}, item={item}")
+
 
 if __name__ == "__main__":
     unittest.main()

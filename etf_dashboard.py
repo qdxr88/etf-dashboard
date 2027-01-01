@@ -210,10 +210,34 @@ def _dual_selected_codes():
     return sorted(ts_codes & my_codes)
 
 
+def _attach_industry_urls(snap):
+    """Attach clickable Eastmoney sector URLs to each row's industry field."""
+    try:
+        from sector_screen import load_em_bk_map, resolve_sector_link
+        em_map = load_em_bk_map(snap.get("day") or "")
+        for key in ("rows", "selected"):
+            items = snap.get(key)
+            if not isinstance(items, list):
+                continue
+            out = []
+            for r in items:
+                if isinstance(r, dict) and r.get("industry") and not r.get("industry_url"):
+                    nr = dict(r)
+                    _, url = resolve_sector_link(nr["industry"], em_map)
+                    nr["industry_url"] = url
+                    out.append(nr)
+                else:
+                    out.append(r)
+            snap[key] = out
+    except Exception:
+        pass
+    return snap
+
+
 class Dashboard(BaseHTTPRequestHandler):
     def stocks(self, force=False):
         from tushare_factor_screen import snapshot
-        snap = dict(snapshot(force))
+        snap = _attach_industry_urls(dict(snapshot(force)))
         snap["dual_codes"] = _dual_selected_codes()
         payload = json.dumps(snap, ensure_ascii=False).encode()
         self.send_response(200)
@@ -224,7 +248,7 @@ class Dashboard(BaseHTTPRequestHandler):
 
     def duckhead(self, force=False):
         from duckhead_screen import snapshot
-        snap = dict(snapshot(force))
+        snap = _attach_industry_urls(dict(snapshot(force)))
         snap["dual_codes"] = _dual_selected_codes()
         payload = json.dumps(snap, ensure_ascii=False).encode()
         self.send_response(200)

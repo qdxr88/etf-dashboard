@@ -31,6 +31,8 @@
 #sectors-view .s-tag.con{color:#73aaff;border-color:#73aaff55;background:#73aaff14}
 #sectors-view td.kline-hover,#sectors-view td.leader-hover{cursor:help}
 #sectors-view td.kline-hover:hover,#sectors-view td.leader-hover:hover{color:var(--accent)}
+#sectors-view a.sec-link{color:var(--text);text-decoration:none;border-bottom:1px dashed #73dfc955;font-weight:600}
+#sectors-view a.sec-link:hover{color:var(--accent);border-bottom-color:var(--accent)}
 #sectors-view .up{color:#ef6c6c}
 #sectors-view .dn{color:#4cc38a}
 #sectors-view .s-empty{padding:36px 16px;text-align:center;color:var(--muted)}
@@ -425,11 +427,20 @@
           td.onfocus = () => { const box = td.getBoundingClientRect(); showLeaderTip(r, box.left, box.top); };
         }
         if (key === 'name') {
+          const href = r.url || ('https://so.eastmoney.com/web/s?keyword=' + encodeURIComponent(r.name || ''));
+          const link = document.createElement('a');
+          link.className = 'sec-link';
+          link.href = href;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = r.name || '—';
+          link.title = r.em_code ? `打开东方财富板块页（${r.em_code}）` : '在东方财富中查看该板块';
+          td.replaceChildren(link);
           const sub = document.createElement('small');
           let extra = '';
           if (r.up_count != null && r.down_count != null) extra = ` · 涨${r.up_count}/跌${r.down_count}`;
           if (r.watch_only && r.watch_gain != null) extra += ` · 较入选 ${r.watch_gain > 0 ? '+' : ''}${r.watch_gain.toFixed(1)}%`;
-          sub.textContent = r.code + extra;
+          sub.textContent = (r.em_code || r.code) + extra;
           td.append(sub);
           if (r.kline60?.length) {
             td.classList.add('kline-hover');

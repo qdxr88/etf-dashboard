@@ -4,9 +4,10 @@ import math
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Lock, Thread
+from urllib.parse import quote
 
 import requests
 import urllib3
@@ -683,9 +684,89 @@ def fetch_sector_leaders(code, count=5):
     return payload
 
 
+def _norm_em_name(name):
+    s = str(name or "").strip().lower()
+    s = re.sub(r"[（(].*?[）)]", "", s)
+    s = re.sub(r"(?:概念|板块|行业|指数|Ⅱ|Ⅰ|Ⅲ)$", "", s)
+    return s.strip()
+
+
+EM_BK_CACHE = CACHE_DIR / "em_bk_map.json"
+_EM_BK_MEM = {}
+
+
+def load_em_bk_map(day_str=""):
+    """Load or build Eastmoney sector name -> BKxxxx code mapping via Tushare dc_index (7-day cache)."""
+    global _EM_BK_MEM
+    if _EM_BK_MEM:
+        return _EM_BK_MEM
+    if EM_BK_CACHE.exists():
+        try:
+            cached = json.loads(EM_BK_CACHE.read_text(encoding="utf8"))
+            if isinstance(cached, dict) and cached.get("map") and time.time() - float(cached.get("ts") or 0) < 7 * 86400:
+                _EM_BK_MEM = cached["map"]
+                return _EM_BK_MEM
+        except (OSError, ValueError, TypeError):
+            pass
+    mapping = {}
+    try:
+        from tushare_factor_screen import _ts_records
+        td = (day_str or "").replace("-", "")
+        days_to_try = [td] if len(td) == 8 else []
+        d = date.today()
+        for off in range(0, 10):
+            cand = (d - timedelta(days=off)).strftime("%Y%m%d")
+            if cand not in days_to_try:
+                days_to_try.append(cand)
+        rows = []
+        for cand in days_to_try:
+            rows = _ts_records("dc_index", {"trade_date": cand}, fields="ts_code,name")
+            if rows:
+                break
+        for r in rows:
+            name = str(r.get("name") or "").strip()
+            bk = str(r.get("ts_code") or "").split(".")[0].strip()
+            if name and bk.startswith("BK"):
+                mapping[name] = bk
+                mapping[name.lower()] = bk
+                nk = _norm_em_name(name)
+                if nk and nk not in mapping:
+                    mapping[nk] = bk
+        if mapping:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            EM_BK_CACHE.write_text(json.dumps(dict(ts=time.time(), map=mapping), ensure_ascii=False), encoding="utf8")
+            _EM_BK_MEM = mapping
+    except Exception:
+        if EM_BK_CACHE.exists():
+            try:
+                _EM_BK_MEM = (json.loads(EM_BK_CACHE.read_text(encoding="utf8")) or {}).get("map") or {}
+            except Exception:
+                pass
+    return _EM_BK_MEM
+
+
+def resolve_sector_link(name, em_map=None):
+    """Return (em_code_or_none, eastmoney_url) for a sector/industry name."""
+    raw = str(name or "").strip()
+    if not raw:
+        return None, ""
+    mp = em_map if em_map is not None else load_em_bk_map()
+    bk = mp.get(raw) or mp.get(raw.lower()) or mp.get(_norm_em_name(raw))
+    if bk and bk.startswith("BK"):
+        return bk, f"https://quote.eastmoney.com/bk/90.{bk}.html"
+    return None, f"https://so.eastmoney.com/web/s?keyword={quote(raw)}"
+
+
 def snapshot(force=False):
     report = json.loads(REPORT.read_text(encoding="utf8")) if REPORT.exists() else {}
+    em_map = load_em_bk_map(report.get("day") or "")
     for r in report.get("rows") or []:
+        if not r.get("url") and r.get("name"):
+            bk, url = resolve_sector_link(r["name"], em_map)
+            if bk:
+                r["em_code"] = bk
+            if url:
+                r["url"] = url
         if not r.get("kline60") or len(r["kline60"]) < 180:
             p = BARS_DIR / f"{r.get('code', '')}.json"
             if p.exists():
@@ -1073,7 +1154,8 @@ def fetch_stock_kline180(code):
     code = str(code or "").strip()
     if not code:
         return dict(code="", kline=[])
-    p = ROOT / ".tushare-cache" / "duckhead" / "bars" / f"{code}.json"
+    fname = f"hk_{code[:-3]}.json" if code.upper().endswith(".HK") else f"{code}.json"
+    p = ROOT / ".tushare-cache" / "duckhead" / "bars" / fname
     bars, vol = [], {}
     if p.exists():
         try:

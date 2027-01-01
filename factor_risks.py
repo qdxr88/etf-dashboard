@@ -143,6 +143,9 @@ def review(candidates, today, fetch):
 
     reductions = query("减持记录", lambda: sr.tushare_reductions(today, fetch=fetch, min_reduction=0))
     unlocks = query("解禁记录", lambda: sr.tushare_unlocks(today, fetch=fetch, all_dates=True))
+    hk_map = {r["code"]: r.get("name", r["code"]) for r in candidates if str(r.get("code", "")).endswith(".HK")}
+    hk_list_dates = {r["code"]: r["list_date"] for r in candidates if r.get("list_date") and str(r.get("code", "")).endswith(".HK")}
+    hk_unlocks = query("港股周年解禁", lambda: sr.screen_hk_risks(hk_map, today, list_dates=hk_list_dates)) if hk_map else {}
     announcements = {}
     missing = set()
     for hk in (False, True):
@@ -191,6 +194,7 @@ def review(candidates, today, fetch):
                 else:
                     notes.append(notice["day"] + " " + title)
         if hk:
+            risks.extend(hk_unlocks.get(code, []))
             return code, (risks, notes, tips, unlock_tips)
         try:
             pledge = latest(fetch("pledge_stat", dict(ts_code=row["ts_code"], limit=4),
