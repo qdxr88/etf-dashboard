@@ -18,7 +18,11 @@ import flow_history
 import eastmoney_flow
 import ths_flow
 import stock_risks
-from stock_patterns import BOTTOM_START, BOTTOM_VOL_FLAT, DEEP_DROP_SPACE, LOW_TEST_DIGEST, VOL_PRICE_HEALTHY, match_patterns, should_retain_watch, watch_pool_limit
+from stock_patterns import (
+    BOTTOM_START, BOTTOM_VOL_FLAT, BOTTOM_YANG_SHRINK_PULLBACK, DEEP_DROP_SPACE,
+    HALF_YEAR_WASH_LAUNCH, LOW_TEST_DIGEST, VOL_PRICE_HEALTHY,
+    match_patterns, should_retain_watch, watch_pool_limit,
+)
 from divergence import divergence
 from etf_analysis import CHINA_TIME, macd_lines, tencent_daily
 
@@ -437,7 +441,12 @@ def apply_selection(row, day):
     min_fcap = HOT_MIN_FLOAT_CAP if hot_sec else MIN_FLOAT_CAP
     row["surge3_excluded"] = bool(row["patterns"] and (row.get("ret3") or 0) >= ret3_lim - 1e-10)
     row["month_excluded"] = bool(row["patterns"] and row.get("gain20", 0) >= month_lim - 1e-10)
-    low_digest = is_low_position(row) and (LOW_TEST_DIGEST in row["patterns"] or BOTTOM_VOL_FLAT in row["patterns"])
+    low_digest = is_low_position(row) and (
+        LOW_TEST_DIGEST in row["patterns"]
+        or BOTTOM_VOL_FLAT in row["patterns"]
+        or BOTTOM_YANG_SHRINK_PULLBACK in row["patterns"]
+        or HALF_YEAR_WASH_LAUNCH in row["patterns"]
+    )
     row["overhead_excluded"] = bool(row["patterns"] and not low_digest and row.get("overhead_zone")
                                     and (row.get("volume_ratio") or 0) >= 3)
     row["special_high_excluded"] = bool(row["patterns"] and row.get("special_high"))

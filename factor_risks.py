@@ -1,11 +1,11 @@
-﻿"""Post-selection checks for both factor pools."""
+"""Post-selection checks for both factor pools."""
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import stock_risks as sr
 
-REDUCTION_LIMIT = 1.0
+REDUCTION_LIMIT = 0.5
 UNLOCK_LIMIT = 0.1
 
 

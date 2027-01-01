@@ -195,10 +195,27 @@ def monitor():
         time.sleep(60 - (time.time() - 20) % 60)
 
 
+def _dual_selected_codes():
+    """Return sorted stock codes currently selected in BOTH Tushare因子 and 我的因子."""
+    def _load_codes(path):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return set()
+        items = data.get("rows") or data.get("selected") or []
+        return {str(r.get("code") or "").strip() for r in items if isinstance(r, dict) and r.get("code")}
+    cache = ROOT / ".tushare-cache"
+    ts_codes = _load_codes(cache / "tushare_factors" / "report.json")
+    my_codes = _load_codes(cache / "duckhead" / "report.json")
+    return sorted(ts_codes & my_codes)
+
+
 class Dashboard(BaseHTTPRequestHandler):
     def stocks(self, force=False):
         from tushare_factor_screen import snapshot
-        payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+        snap = dict(snapshot(force))
+        snap["dual_codes"] = _dual_selected_codes()
+        payload = json.dumps(snap, ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -207,7 +224,9 @@ class Dashboard(BaseHTTPRequestHandler):
 
     def duckhead(self, force=False):
         from duckhead_screen import snapshot
-        payload = json.dumps(snapshot(force), ensure_ascii=False).encode()
+        snap = dict(snapshot(force))
+        snap["dual_codes"] = _dual_selected_codes()
+        payload = json.dumps(snap, ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")

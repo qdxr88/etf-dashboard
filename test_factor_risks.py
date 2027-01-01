@@ -104,7 +104,7 @@ class FactorReviewTest(unittest.TestCase):
         self.assertIn("暂无质押比例", notes)
 
     def test_small_reductions_are_informational_only(self):
-        for ratio in (.0565, .9999):
+        for ratio in (.0565, .4999):
             risks, notes, tips, _ = self.run_review(
                 stk_holdertrade=[dict(ts_code="000001.SZ", ann_date="20261218", in_de="DE", change_ratio=ratio)],
                 fina_indicator=[dict(end_date="20260930", ann_date="20261029", netprofit_yoy=5)])
@@ -112,23 +112,38 @@ class FactorReviewTest(unittest.TestCase):
             self.assertIn(f"{ratio}%", tips[0])
 
     def test_plan_and_transaction_are_not_added(self):
-        plan = dict(pct=.8, detail="计划减持 0.8%")
-        actual = dict(pct=.6, detail="累计减持 0.6%")
+        plan = dict(pct=.4, detail="计划减持 0.4%")
+        actual = dict(pct=.3, detail="累计减持 0.3%")
         risk, tips = fr.classify_reductions([plan], actual)
         self.assertIsNone(risk)
         self.assertEqual(len(tips), 2)
-        self.assertEqual(fr.classify_reductions([plan], dict(actual, pct=1))[0]["pct"], 1)
-        self.assertEqual(fr.classify_reductions([dict(plan, pct=1)], actual)[0]["pct"], 1)
+        self.assertEqual(fr.classify_reductions([plan], dict(actual, pct=.5))[0]["pct"], .5)
+        self.assertEqual(fr.classify_reductions([dict(plan, pct=.5)], actual)[0]["pct"], .5)
 
     def test_cumulative_limit_and_independent_risks(self):
-        trade = dict(ts_code="000001.SZ", ann_date="20261218", in_de="DE", change_ratio=.6)
-        risks, _, tips, _ = self.run_review(stk_holdertrade=[trade, dict(trade, change_ratio=.4)])
-        self.assertEqual(risks[0]["pct"], 1)
+        trade = dict(ts_code="000001.SZ", ann_date="20261218", in_de="DE", change_ratio=.3)
+        risks, _, tips, _ = self.run_review(stk_holdertrade=[trade, dict(trade, change_ratio=.2)])
+        self.assertEqual(risks[0]["pct"], .5)
         self.assertFalse(tips)
         risks, _, tips, _ = self.run_review(stk_holdertrade=[trade],
                                         share_float=[dict(ts_code="000001.SZ", float_date="20270105", float_ratio=.1)])
         self.assertEqual([r["kind"] for r in risks], ["限售股解禁"])
         self.assertTrue(tips)
+
+    def test_termination_of_offering_or_reduction_is_not_bad_news(self):
+        notices = [
+            dict(day="2026-12-05", title="中矿资源:公司关于终止2026年度向特定对象发行股票事项的公告", id="T1"),
+            dict(day="2026-12-16", title="科大国创:关于控股股东终止协议转让部分公司股份的公告", id="T2"),
+            dict(day="2026-12-20", title="关于股东中止减持计划的公告", id="T3"),
+            dict(day="2026-12-21", title="关于股东终止减持股份计划的公告", id="T4"),
+        ]
+        risks, notes, tips, _ = self.run_review(
+            notices=notices,
+            stk_holdertrade=[dict(ts_code="000001.SZ", ann_date="20261210", in_de="DE", change_ratio=0.057)],
+            fina_indicator=[dict(end_date="20260930", ann_date="20261029", netprofit_yoy=5)],
+        )
+        self.assertEqual((risks, notes), ([], []))
+        self.assertIn("0.057%", tips[0])
 
     def test_unlock_limit_is_per_day_before_display_rounding(self):
         event = dict(ts_code="000001.SZ", float_date="20270107", float_ratio=.0999)

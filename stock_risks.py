@@ -16,15 +16,15 @@ INDEX_VERSION = 3
 WATCH = re.compile(
     "减持|立案|退市|破产|风险警示|行政处罚|调查终结|上市流通|解除限售|解禁|"
     "警示函|责令改正|监管警示|监管谈话|通报批评|公开谴责|纪律处分|"
-    "终止协议|终止合作|终止代理|终止经销|终止.*定增|终止.*向特定对象发行|终止.*重大资产重组|"
+    "终止协议|终止合作|终止代理|终止经销|终止.*重大资产重组|"
     "司法冻结|轮候冻结|司法拍卖|业绩预亏|预亏|首亏|续亏"
 )
 
 REDUCTION_MIN_PCT = 0.5
 REDUCTION_HORIZON_DAYS = 30
 REDUCTION_PLAN = re.compile(r"减持.*(?:预披露|计划)|拟减持")
-REDUCTION_IGNORE = re.compile(r"不减持|届满|完成|结果|终止|进展|实施情况|触及|权益变动|取消|撤销|未实施|回购股份")
-REDUCTION_DONE = re.compile(r"减持.*(?:届满|完成|结果|终止|实施完毕)|(?:提前终止|终止).*减持")
+REDUCTION_IGNORE = re.compile(r"不减持|届满|完成|结果|终止|中止|进展|实施情况|触及|权益变动|取消|撤销|未实施|回购股份")
+REDUCTION_DONE = re.compile(r"减持.*(?:届满|完成|结果|终止|中止|实施完毕)|(?:提前终止|终止|中止).*减持")
 
 UNLOCK_WINDOW_DAYS = 30
 UNLOCK_TITLE = re.compile(r"(?:限售|解除限售|解禁|发行.*股份|发行股票|战略配售|网下配售).*上市流通|解除限售.*公告|限售股.*解禁")
@@ -35,9 +35,12 @@ INVESTIGATION_DONE = re.compile(r"调查终结|结案|撤案|不予立案|解除
 PENALTY = re.compile(r"行政处罚(?:事先)?告知书|行政处罚决定书")
 REGULATORY_ACTION = re.compile(r"警示函|责令改正|监管警示|监管谈话|通报批评|公开谴责|纪律处分")
 CONTRACT_TERMINATION = re.compile(
-    r"终止.*(?:协议|合作|代理|经销|合同|重大资产重组|向特定对象发行|定增)|解除.*(?:独家|经销|代理|合作).*协议"
+    r"终止.*(?:协议|合作|代理|经销|合同|重大资产重组)|解除.*(?:独家|经销|代理|合作).*协议"
 )
-CONTRACT_IGNORE = re.compile(r"减持|回购|激励|持股计划|委托理财|理财|担保|募投|募集资金|租赁|关联交易")
+CONTRACT_IGNORE = re.compile(
+    r"减持|回购|激励|持股计划|委托理财|理财|担保|募投|募集资金|租赁|关联交易|"
+    r"向特定对象发行|定增|协议转让|协议受让|转让.*股份|受让.*股份|中止"
+)
 JUDICIAL_FREEZE = re.compile(r"司法冻结|轮候冻结|司法拍卖|强制平仓|违约处置")
 JUDICIAL_IGNORE = re.compile(r"解除.*冻结|破产企业财产处置专用账户")
 LOSS_WARNING = re.compile(r"业绩预亏|预计亏损|首亏|续亏")
@@ -334,15 +337,16 @@ def evaluate_stock(code, name, notices, today, fetch_content=content, *, min_red
     # 4. Shareholding reduction: exclude within +/-30 days of reduction window [start, end] or notice/result date
     past_window = today - timedelta(days=REDUCTION_HORIZON_DAYS)
     horizon = today + timedelta(days=REDUCTION_HORIZON_DAYS)
-    terminated_days = [n["day"] for n in ordered if re.search(r"提前终止|取消|撤销", n["title"]) and "减持" in n["title"]]
+    red_cancel_re = re.compile(r"提前终止|终止.*减持|中止.*减持|减持.*(?:终止|中止)|取消|撤销|未实施")
+    terminated_days = [n["day"] for n in ordered if red_cancel_re.search(n["title"]) and "减持" in n["title"]]
     latest_terminated = max(terminated_days, default="")
     done_red_days = [n["day"] for n in ordered if REDUCTION_DONE.search(n["title"])]
     latest_red_done = max(done_red_days, default="")
-    # If a reduction completed/result notice was issued within the past 30 days (not early-terminated), exclude it
+    # If a reduction completed/result notice was issued within the past 30 days (not terminated/cancelled), exclude it
     recent_done = [
         n for n in ordered
         if REDUCTION_DONE.search(n["title"])
-        and not re.search(r"提前终止|取消|撤销|未实施", n["title"])
+        and not red_cancel_re.search(n["title"])
         and 0 <= (today - date.fromisoformat(n["day"])).days <= REDUCTION_HORIZON_DAYS
     ]
     for n in ordered:
@@ -371,7 +375,7 @@ def evaluate_stock(code, name, notices, today, fetch_content=content, *, min_red
                 pct_val = pct or 0.0
                 pct_txt = f" {pct_val:g}%" if pct_val > 0 else ""
                 risks.append(dict(
-                    kind="大规模减持" if pct_val >= 1.0 else "减持公告",
+                    kind="大规模减持" if pct_val >= REDUCTION_MIN_PCT else "减持公告",
                     day=n["day"],
                     title=title,
                     pct=pct,

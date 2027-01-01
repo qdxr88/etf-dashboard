@@ -117,10 +117,13 @@ SPECIAL_LOW = "底部特殊数字"
 MID_YANG_FLAT_ATTACK = "中阳横盘放量上攻"
 PIVOT_LOW_BUY = "中枢下沿止跌"
 TRENDLINE_SUPPORT = "趋势线回踩"
+HALF_YEAR_WASH_LAUNCH = "半年洗盘准备启动"
+BOTTOM_YANG_SHRINK_PULLBACK = "底部大阳缩量回调"
 N_WATCH_PATTERNS = {
     N_TWO_LEGS, N_CONFIRM, LOW_TEST_DIGEST, DEEP_DROP_SPACE, CHANNEL_PULLBACK, BOTTOM_VOL_FLAT,
-    SPECIAL_LOW, MID_YANG_FLAT_ATTACK, PIVOT_LOW_BUY, TRENDLINE_SUPPORT, "N字起步", "N字涨停",
-    "涨停回马枪", SHRINK_HOLD, "缩量回踩", "老鸭头",
+    SPECIAL_LOW, MID_YANG_FLAT_ATTACK, PIVOT_LOW_BUY, TRENDLINE_SUPPORT, HALF_YEAR_WASH_LAUNCH,
+    BOTTOM_YANG_SHRINK_PULLBACK,
+    "N字起步", "N字涨停", "涨停回马枪", SHRINK_HOLD, "缩量回踩", "老鸭头",
 }
 DEFAULT_WATCH_DAYS = 3
 N_WATCH_DAYS = 3
@@ -169,8 +172,8 @@ def n_first_two_legs(o, c, h, l, v, m20, code):
     bias_ok = (bias6 < -5.0) or (bias20 < -5.0)
     aux_confirmed = bool(kdj_ok or doji_ok or hammer_ok or bias_ok)
 
-    # Scan surge day k occurring 2..10 trading days ago
-    for d in range(2, 11):
+    # Scan surge day k occurring 1..14 trading days ago
+    for d in range(1, 15):
         k = n - 1 - d
         if k < 6:
             break
@@ -186,26 +189,37 @@ def n_first_two_legs(o, c, h, l, v, m20, code):
         if not surge_vol:
             continue
 
-        # 缩量程度: latest <= 50% of surge vol OR <= 80% of 20d avg vol, and pullback avg <= 75% of surge vol
+        # 缩量程度: latest <= 50% of surge vol (<=70% on day 1) OR <= 80% of 20d avg vol, and pullback avg <= 75% of surge vol
         pull_v = v[k + 1:]
-        shrink_level = (float(v[-1]) <= 0.50 * float(v[k]) + 1e-10) or (avg20_v > 0 and float(v[-1]) <= 0.80 * avg20_v + 1e-10)
+        v_cap = 0.70 if d == 1 else 0.50
+        shrink_level = (float(v[-1]) <= v_cap * float(v[k]) + 1e-10) or (avg20_v > 0 and float(v[-1]) <= 0.80 * avg20_v + 1e-10)
         if not shrink_level or float(pull_v.mean()) > 0.75 * float(v[k]) + 1e-10:
             continue
 
-        # 缩量形态: monotonically shrinking on short pullback OR recent 2d shrinking / 5d < prior 5d
-        if d <= 3:
-            shrink_trend = bool(np.all(np.diff(v[k:]) <= 0) and float(v[-1]) < float(v[k]))
+        # 缩量形态: clearly shrinking on short pullback OR low-volume plateau / shrinking trend on longer pullback
+        if d == 1:
+            shrink_trend = bool(float(v[-1]) < float(v[k]))
+        elif d <= 3:
+            shrink_trend = bool(
+                (np.all(np.diff(v[k:]) <= 0) and float(v[-1]) < float(v[k]))
+                or (float(v[-1]) <= 0.55 * float(v[k]) + 1e-10 and float(pull_v.mean()) <= 0.65 * float(v[k]) + 1e-10)
+            )
         else:
-            shrink_trend = bool((float(v[-1]) <= float(v[-2]) and float(v[-1]) < float(v[k + 1])) or (vol_5_recent < vol_5_prior))
+            shrink_trend = bool(
+                (float(v[-1]) <= float(v[-2]) and float(v[-1]) < float(v[k + 1]))
+                or (vol_5_recent < vol_5_prior)
+                or (float(v[-1]) <= 0.55 * float(v[k]) + 1e-10 and float(pull_v.mean()) <= 0.65 * float(v[k]) + 1e-10)
+            )
         if not shrink_trend:
             continue
 
-        # 回调幅度: pullback 1%..15% below peak close since surge day
-        peak_c = float(np.max(c[k:-1]))
+        # 回调幅度: pullback 0.5%..15% below peak close since surge day
+        peak_c = float(np.max(c[k:-1])) if d >= 2 else float(c[k])
         if peak_c <= 0:
             continue
         drawdown = (float(c[-1]) / peak_c - 1.0) * 100.0
-        if not (-15.0 - 1e-9 <= drawdown <= -1.0 + 1e-9):
+        min_dd = -0.5 if d == 1 else -1.0
+        if not (-15.0 - 1e-9 <= drawdown <= min_dd + 1e-9):
             continue
 
         # 支撑锚定: hold surge midpoint, surge open, or MA20 without breaking surge low by >2%
@@ -390,6 +404,66 @@ def bottom_vol_flat(df, o, c, h, l, v):
         if float(after_l.min()) < float(l[k]) * 0.97 - 1e-10 or cl < float(l[k]) * 0.98 - 1e-10:
             continue
         if cl > float(h[k]) * 1.03 + 1e-10:
+            continue
+        return True
+    return False
+
+
+def bottom_yang_shrink_pullback(df, o, c, h, l, v, code):
+    """Recent bottom big bullish candle (大阳放量启动) followed by 1..14d continuous shrinking
+    pullback whose closes never break below the big yang candle's open price (like 卫宁健康 N-shape pullback)."""
+    n = len(c)
+    if n < 61 or not np.all(np.isfinite(v[-21:]) & (v[-21:] > 0)):
+        return False
+    cl = float(c[-1])
+    if cl <= 0:
+        return False
+    # Confirm bottom / low historical area (<= 45% over up to 3 years) and not overextended
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) > 45.0 + 1e-10:
+        return False
+    gain20 = (cl / float(c[-21]) - 1.0) * 100.0 if float(c[-21]) > 0 else 0.0
+    gain60 = (cl / float(c[-61]) - 1.0) * 100.0 if float(c[-61]) > 0 else 0.0
+    if gain20 > 15.0 + 1e-10 or gain60 > 20.0 + 1e-10:
+        return False
+
+    limit = 0.30 if code.startswith(("4", "8", "92")) else 0.20 if code.startswith(("30", "68")) else 0.10
+    for d in range(1, 15):
+        k = n - 1 - d
+        if k < 6:
+            break
+        prev_c = float(c[k - 1])
+        prior5_v = float(v[k - 5:k].mean())
+        if prev_c <= 0 or prior5_v <= 0 or float(o[k]) <= 0:
+            continue
+        is_limit_up = abs(float(c[k]) - prev_c * (1.0 + limit)) <= 0.006 and float(c[k]) >= float(h[k]) - 1e-6
+        big_yang = (
+            (float(c[k]) > float(o[k]) and (float(c[k]) >= prev_c * 1.05 - 1e-10 or float(c[k]) >= float(o[k]) * 1.045 - 1e-10))
+            or is_limit_up
+        )
+        if not big_yang:
+            continue
+        if not (float(v[k]) >= 1.5 * prior5_v - 1e-10 or float(v[k]) >= 2.0 * float(v[k - 1]) - 1e-10):
+            continue
+        # Pullback phase: shrinking volume & never closes below the big yang's open price
+        pull_c = c[k + 1:]
+        pull_l = l[k + 1:]
+        pull_v = v[k + 1:]
+        if float(pull_c.min()) < float(o[k]) - 1e-10:
+            continue
+        if float(pull_l.min()) < float(l[k]) * 0.98 - 1e-10:
+            continue
+        # Must actually be in pullback below the surge close (or post-surge peak), not chased higher
+        peak_c = float(np.max(c[k:-1])) if d >= 2 else float(c[k])
+        if cl >= peak_c - 1e-10 or cl > float(h[k]) * 1.02 + 1e-10:
+            continue
+        v_cap = 0.70 if d == 1 else 0.55
+        if float(v[-1]) > v_cap * float(v[k]) + 1e-10 or float(pull_v.mean()) > 0.70 * float(v[k]) + 1e-10:
+            continue
+        if float(pull_v.max()) > float(v[k]) * 0.95 + 1e-10:
             continue
         return True
     return False
@@ -653,6 +727,155 @@ def trendline_support(df, o, c, h, l):
     return False
 
 
+# 40-point Min-Max normalized 1-year (240d) & 6-month (120d) reference curves
+# derived from 三六零 (601360) pre-launch (2026-12-18) / launch (2026-12-22) plus
+# wavy-flat consolidation variants ("波浪式下降" & "波浪式横盘后下探挖坑启动").
+_WASH_X40 = np.linspace(0.0, 1.0, 40)
+
+
+def _wash_z(arr):
+    s = float(arr.std())
+    return (arr - float(arr.mean())) / s if s > 1e-12 else np.zeros_like(arr)
+
+
+_WASH_1Y_TEMPLATES = [
+    _wash_z(np.array(t, dtype=float))
+    for t in (
+        # 601360 1Y pre-launch (2026-12-18)
+        [0.5233, 0.6334, 1.0, 0.8128, 0.8314, 0.7338, 0.9112, 0.6457, 0.8749, 0.6107,
+         0.5561, 0.5818, 0.6036, 0.6141, 0.7154, 0.6078, 0.5541, 0.4516, 0.2741, 0.3454,
+         0.2247, 0.2275, 0.2091, 0.2034, 0.3921, 0.3608, 0.2278, 0.3118, 0.2601, 0.2346,
+         0.2676, 0.273, 0.1734, 0.1327, 0.161, 0.0876, 0.0, 0.1161, 0.1628, 0.0899],
+        # 601360 1Y launch (2026-12-22)
+        [0.5053, 0.6243, 1.0, 0.795, 0.7831, 0.9072, 0.8007, 0.6636, 0.756, 0.556,
+         0.54, 0.5638, 0.5975, 0.5706, 0.6534, 0.5732, 0.4809, 0.3943, 0.3352, 0.2726,
+         0.2327, 0.2716, 0.2702, 0.2453, 0.4142, 0.3511, 0.2137, 0.3021, 0.2406, 0.2376,
+         0.3027, 0.2561, 0.1711, 0.1056, 0.1555, 0.0894, 0.0, 0.196, 0.1563, 0.3198],
+        # 1Y halving -> wavy-flat consolidation -> pit drop -> launch
+        [0.70, 0.88, 1.00, 0.86, 0.74, 0.64, 0.55, 0.48, 0.42, 0.38,
+         0.32, 0.36, 0.42, 0.35, 0.28, 0.34, 0.40, 0.36, 0.29, 0.33,
+         0.39, 0.34, 0.28, 0.35, 0.41, 0.36, 0.29, 0.34, 0.38, 0.32,
+         0.26, 0.20, 0.14, 0.08, 0.02, 0.00, 0.12, 0.18, 0.16, 0.28],
+    )
+]
+
+_WASH_6M_TEMPLATES = [
+    _wash_z(np.array(t, dtype=float))
+    for t in (
+        # 601360 6M wavy-declining pre-launch (2026-12-18)
+        [0.436, 0.5872, 0.4573, 0.6094, 0.602, 0.5069, 0.6721, 0.5184, 0.6753, 1.0,
+         0.94, 0.8732, 0.7693, 0.5652, 0.5135, 0.77, 0.6245, 0.6518, 0.5495, 0.5699,
+         0.6805, 0.6649, 0.649, 0.677, 0.484, 0.4359, 0.5143, 0.3103, 0.2548, 0.3916,
+         0.3594, 0.2131, 0.1168, 0.0, 0.0028, 0.3001, 0.3481, 0.4085, 0.2649, 0.2265],
+        # 601360 6M wavy-declining launch (2026-12-22)
+        [0.5764, 0.5811, 0.5718, 0.6548, 0.6825, 0.7026, 0.5014, 0.6189, 0.9317, 1.0,
+         0.9466, 0.861, 0.6246, 0.542, 0.7534, 0.721, 0.6881, 0.5899, 0.6783, 0.6069,
+         0.7303, 0.7618, 0.7569, 0.6244, 0.4459, 0.4533, 0.4613, 0.2815, 0.4374, 0.3975,
+         0.3435, 0.2271, 0.1057, 0.0, 0.2485, 0.4868, 0.4652, 0.3919, 0.4133, 0.7989],
+        # 6M wavy-flat consolidation -> pit drop -> pre-launch
+        [0.62, 0.72, 0.82, 0.74, 0.60, 0.56, 0.68, 0.80, 0.92, 0.84,
+         0.68, 0.58, 0.64, 0.78, 0.88, 0.76, 0.62, 0.55, 0.66, 0.82,
+         0.90, 0.78, 0.64, 0.58, 0.70, 0.76, 0.62, 0.48, 0.36, 0.26,
+         0.16, 0.08, 0.02, 0.00, 0.12, 0.28, 0.36, 0.32, 0.26, 0.30],
+        # 6M wavy-flat consolidation -> pit drop -> launch
+        [0.62, 0.72, 0.82, 0.74, 0.60, 0.56, 0.68, 0.80, 0.92, 0.84,
+         0.68, 0.58, 0.64, 0.78, 0.88, 0.76, 0.62, 0.55, 0.66, 0.82,
+         0.90, 0.78, 0.64, 0.58, 0.70, 0.76, 0.62, 0.48, 0.36, 0.26,
+         0.16, 0.08, 0.02, 0.00, 0.20, 0.40, 0.44, 0.38, 0.46, 0.78],
+    )
+]
+
+
+def _wash_corr_max(arr, templates):
+    y = np.interp(_WASH_X40, np.linspace(0.0, 1.0, len(arr)), arr)
+    zy = _wash_z(y)
+    return max(float(np.dot(zy, zt) / 40.0) for zt in templates)
+
+
+def half_year_wash_launch(o, c, h, l, v, m20):
+    """半年洗盘准备启动: 1-year halving (>=44% drawdown) -> ~6-month wavy consolidation
+    (declining or horizontal) -> recent pit undercut -> bottom volume yang bar ->
+    ready-to-launch / early main-rally zone, paired with 1Y (240d) & 6M (120d) curves."""
+    n = len(c)
+    if n < 180:
+        return False
+    w1y = min(240, n)
+    if not np.all(np.isfinite(v[-w1y:]) & (v[-w1y:] > 0)):
+        return False
+    # 1. 1-year high (>=55 bars ago) and recent pit low (within last 40 bars) showing halving
+    start_1y = n - w1y
+    hi_idx = start_1y + int(np.argmax(h[start_1y:]))
+    if n - 1 - hi_idx < 55:
+        return False
+    high_1y = float(h[hi_idx])
+    pit_start = max(hi_idx + 45, n - 40)
+    if pit_start >= n - 2:
+        return False
+    pit_idx = pit_start + int(np.argmin(l[pit_start:n - 1]))
+    low_pit = float(l[pit_idx])
+    if high_1y <= 0 or low_pit <= 0 or low_pit > high_1y * 0.56 + 1e-10:
+        return False
+    # 2. Half-year wavy consolidation prior to the pit with contracted volume
+    wash_start = max(hi_idx + 15, pit_idx - 135)
+    wash_end = pit_idx - 10
+    if wash_end - wash_start < 45:
+        return False
+    wash_c = c[wash_start:wash_end]
+    wash_v = v[wash_start:wash_end]
+    if float(wash_c.mean()) > high_1y * 0.80 + 1e-10:
+        return False
+    sm = np.convolve(wash_c, np.ones(5) / 5.0, mode="valid")
+    waves, direction, anchor = 0, 0, float(sm[0])
+    for val in sm[1:]:
+        vf = float(val)
+        if direction >= 0:
+            if vf > anchor:
+                anchor = vf
+            elif vf <= anchor * 0.94:
+                waves += 1
+                direction = -1
+                anchor = vf
+        else:
+            if vf < anchor:
+                anchor = vf
+            elif vf >= anchor * 1.06:
+                waves += 1
+                direction = 1
+                anchor = vf
+    if waves < 3:
+        return False
+    peak_v = float(v[max(0, hi_idx - 8):min(n, hi_idx + 9)].mean())
+    if peak_v > 0 and float(wash_v.mean()) > peak_v * 0.80 + 1e-10:
+        return False
+    # 3. Clear pit undercut below consolidation and current price in early launch zone
+    if (low_pit > float(np.median(wash_c)) * 0.90 + 1e-10
+            or low_pit > float(np.percentile(wash_c, 25)) * 0.95 + 1e-10):
+        return False
+    cl = float(c[-1])
+    if not (low_pit * 1.04 - 1e-10 <= cl <= low_pit * 1.40 + 1e-10 and cl <= high_1y * 0.70 + 1e-10):
+        return False
+    if np.isfinite(m20[-1]) and cl < float(m20[-1]) * 0.97 - 1e-10:
+        return False
+    # 4. At least one bottom volume-expanding bullish bar since the pit
+    has_vol_yang = False
+    for k in range(max(6, pit_idx), n):
+        prev_c = float(c[k - 1])
+        prior5_v = float(v[k - 5:k].mean())
+        if prev_c > 0 and prior5_v > 0:
+            if (float(c[k]) > float(o[k])
+                    and (float(c[k]) / prev_c - 1.0 >= 0.035 - 1e-10
+                         or (float(c[k]) - float(o[k])) / float(o[k]) >= 0.03 - 1e-10)
+                    and float(v[k]) >= 1.8 * prior5_v - 1e-10):
+                has_vol_yang = True
+                break
+    if not has_vol_yang:
+        return False
+    # 5. 1-year & 6-month normalized curve template pairing
+    corr_1y = _wash_corr_max(c[start_1y:], _WASH_1Y_TEMPLATES)
+    corr_6m = _wash_corr_max(c[n - 120:], _WASH_6M_TEMPLATES)
+    return bool(corr_1y >= 0.78 - 1e-10 and corr_6m >= 0.72 - 1e-10)
+
+
 def healthy_volume_price(o, c, h, l, v, m5, m10, m20):
     """Volume-price rising together with moderate volume expansion and non-overextended gains."""
     n = len(c)
@@ -869,6 +1092,8 @@ def match_patterns(df, volume, code):
         hits.append(CHANNEL_PULLBACK)
     if bottom_vol_flat(df, o, c, h, l, v):
         hits.append(BOTTOM_VOL_FLAT)
+    if bottom_yang_shrink_pullback(df, o, c, h, l, v, code):
+        hits.append(BOTTOM_YANG_SHRINK_PULLBACK)
     if intraday_healthy_pullback(df, o, c, h, l, v):
         hits.append(INTRADAY_HEALTHY_PULLBACK)
     if special_bottom_number(df, o, c, h, l):
@@ -958,6 +1183,8 @@ def match_patterns(df, volume, code):
         m5,m10,m20,m60 = [close.rolling(n).mean().to_numpy() for n in (5,10,20,60)]
         if deep_drop_space(df, o, c, h, l, v, m20):
             hits.append(DEEP_DROP_SPACE)
+        if half_year_wash_launch(o, c, h, l, v, m20):
+            hits.append(HALF_YEAR_WASH_LAUNCH)
         if healthy_volume_price(o, c, h, l, v, m5, m10, m20):
             hits.append(VOL_PRICE_HEALTHY)
         n_hit, n_confirm = n_first_two_legs(o, c, h, l, v, m20, code)

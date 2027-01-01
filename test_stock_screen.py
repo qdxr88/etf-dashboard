@@ -1000,6 +1000,106 @@ class StockScreenTest(unittest.TestCase):
         s_cold, _ = duckhead_screen.compute_my_score(cold)
         self.assertLess(s_cold, s_ideal - 10.0)
 
+    def test_half_year_wash_launch(self):
+        import numpy as np
+        import pandas as pd
+        import stock_patterns
+        # 1. Wavy-declining halving -> pit undercut -> bottom volume yang -> ready-to-launch
+        tpl_1y = np.array([
+            0.5233, 0.6334, 1.0, 0.8128, 0.8314, 0.7338, 0.9112, 0.6457, 0.8749, 0.6107,
+            0.5561, 0.5818, 0.6036, 0.6141, 0.7154, 0.6078, 0.5541, 0.4516, 0.2741, 0.3454,
+            0.2247, 0.2275, 0.2091, 0.2034, 0.3921, 0.3608, 0.2278, 0.3118, 0.2601, 0.2346,
+            0.2676, 0.273, 0.1734, 0.1327, 0.161, 0.0876, 0.0, 0.1161, 0.1628, 0.0899,
+        ])
+        closes = 7.1 + 7.4 * np.interp(np.linspace(0, 1, 240), np.linspace(0, 1, 40), tpl_1y)
+        opens = np.concatenate([[closes[0]], closes[:-1]])
+        highs = np.maximum(opens, closes) * 1.015
+        lows = np.minimum(opens, closes) * 0.985
+        vols = np.full(240, 100.0)
+        vols[:30] = 280.0
+        # Inject bottom volume yang bar right after the pit
+        pit = int(np.argmin(lows[-40:-1])) + 200
+        opens[pit + 2] = closes[pit + 1]
+        closes[pit + 2] = closes[pit + 1] * 1.055
+        highs[pit + 2] = closes[pit + 2] * 1.01
+        vols[pit + 2] = 260.0
+        m20 = pd.Series(closes).rolling(20).mean().to_numpy()
+        self.assertTrue(stock_patterns.half_year_wash_launch(opens, closes, highs, lows, vols, m20))
+
+        # 2. Reject when there is no bottom volume yang bar after the pit
+        flat_vols = vols.copy()
+        flat_vols[pit:] = 100.0
+        self.assertFalse(stock_patterns.half_year_wash_launch(opens, closes, highs, lows, flat_vols, m20))
+
+        # 3. Reject when drawdown from 1Y high is shallow (not halved)
+        shallow_c = 12.0 + 2.0 * (closes - closes.min()) / (closes.max() - closes.min())
+        shallow_o = np.concatenate([[shallow_c[0]], shallow_c[:-1]])
+        shallow_h = np.maximum(shallow_o, shallow_c) * 1.01
+        shallow_l = np.minimum(shallow_o, shallow_c) * 0.99
+        shallow_m20 = pd.Series(shallow_c).rolling(20).mean().to_numpy()
+        self.assertFalse(stock_patterns.half_year_wash_launch(shallow_o, shallow_c, shallow_h, shallow_l, vols, shallow_m20))
+
+        # 4. Wavy-flat consolidation variant -> pit undercut -> bottom volume yang -> launch
+        flat_1y = np.array([
+            0.70, 0.88, 1.00, 0.86, 0.74, 0.64, 0.55, 0.48, 0.42, 0.38,
+            0.32, 0.36, 0.42, 0.35, 0.28, 0.34, 0.40, 0.36, 0.29, 0.33,
+            0.39, 0.34, 0.28, 0.35, 0.41, 0.36, 0.29, 0.34, 0.38, 0.32,
+            0.26, 0.20, 0.14, 0.08, 0.02, 0.00, 0.12, 0.18, 0.16, 0.28,
+        ])
+        fc = 7.0 + 8.0 * np.interp(np.linspace(0, 1, 240), np.linspace(0, 1, 40), flat_1y)
+        fo = np.concatenate([[fc[0]], fc[:-1]])
+        fh = np.maximum(fo, fc) * 1.015
+        fl = np.minimum(fo, fc) * 0.985
+        fv = np.full(240, 100.0)
+        fv[:30] = 260.0
+        fpit = int(np.argmin(fl[-40:-1])) + 200
+        fo[fpit + 3] = fc[fpit + 2]
+        fc[fpit + 3] = fc[fpit + 2] * 1.06
+        fh[fpit + 3] = fc[fpit + 3] * 1.01
+        fv[fpit + 3] = 250.0
+        fm20 = pd.Series(fc).rolling(20).mean().to_numpy()
+        self.assertTrue(stock_patterns.half_year_wash_launch(fo, fc, fh, fl, fv, fm20))
+
+    def test_bottom_yang_shrink_pullback_holds_open(self):
+        import pandas as pd
+        import stock_patterns
+        # 70-day downtrend to bottom, then big yang (O=5.8, C=6.4, V=1400), then 6-day shrinking pullback >= 5.8
+        days = [d.date().isoformat() for d in pd.bdate_range("2026-09-01", periods=70)]
+        bars = []
+        vol = {}
+        for i, day in enumerate(days[:63]):
+            px = 9.0 - i * 0.05
+            bars.append([day, px, px - 0.02, px + 0.05, px - 0.06])
+            vol[day] = 400.0
+        # Big yang ignition day (idx 63)
+        bars.append([days[63], 5.77, 6.40, 6.60, 5.76])
+        vol[days[63]] = 1400.0
+        # 6-day shrinking pullback never closing below 5.77
+        pull = [
+            (6.37, 6.19, 6.40, 6.12, 690.0),
+            (6.15, 6.06, 6.21, 6.02, 425.0),
+            (6.08, 6.13, 6.21, 6.07, 410.0),
+            (6.10, 5.99, 6.19, 5.95, 405.0),
+            (6.00, 5.89, 6.05, 5.82, 418.0),
+            (5.95, 5.90, 6.01, 5.82, 395.0),
+        ]
+        for day, (op, cl, hi, lo, vv) in zip(days[64:], pull):
+            bars.append([day, op, cl, hi, lo])
+            vol[day] = vv
+        # Every single day of the shrinking pullback (day 1 through day 6) hits both N字前两笔 & 底部大阳缩量回调
+        for end in range(65, 71):
+            sig = stock_screen.signals(bars[:end], vol, "300253")
+            self.assertIn(stock_patterns.N_TWO_LEGS, sig["patterns"], f"missing N字前两笔 at idx {end}")
+            self.assertIn(stock_patterns.BOTTOM_YANG_SHRINK_PULLBACK, sig["patterns"], f"missing 底部大阳缩量回调 at idx {end}")
+            self.assertTrue(duckhead_screen.has_multiple_patterns(sig["patterns"]))
+
+        # Breaking below the big yang's open price (5.77 -> 5.60) disqualifies 底部大阳缩量回调
+        broken = [list(b) for b in bars]
+        broken[-1][2] = 5.60
+        broken[-1][4] = 5.55
+        sig_broken = stock_screen.signals(broken, vol, "300253")
+        self.assertNotIn(stock_patterns.BOTTOM_YANG_SHRINK_PULLBACK, sig_broken["patterns"])
+
 
 if __name__ == "__main__":
     unittest.main()
