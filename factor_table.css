@@ -50,3 +50,8 @@
 :is(#duckhead-view,#stocks-view) .dual-filter-pill:hover{background:rgba(255,209,102,.16);border-color:#ffd166}
 :is(#duckhead-view,#stocks-view) .dual-filter-pill:has(input:checked){background:rgba(255,209,102,.24);border-color:#ffd166;box-shadow:0 0 0 1px rgba(255,209,102,.35)}
 :is(#duckhead-view,#stocks-view) .dual-filter-pill input{accent-color:#ffd166;cursor:pointer;margin:0}
+:is(#duckhead-view,#stocks-view) .yang5-filter-pill{display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:7px;border:1px solid rgba(255,107,107,.45);background:rgba(255,107,107,.08);color:#ff9070;font-size:13px;font-weight:600;cursor:pointer;user-select:none;white-space:nowrap}
+:is(#duckhead-view,#stocks-view) .yang5-filter-pill:hover{background:rgba(255,107,107,.16);border-color:#ff9070}
+:is(#duckhead-view,#stocks-view) .yang5-filter-pill:has(input:checked){background:rgba(255,107,107,.24);border-color:#ff9070;box-shadow:0 0 0 1px rgba(255,107,107,.35)}
+:is(#duckhead-view,#stocks-view) .yang5-filter-pill input{accent-color:#ff7b6b;cursor:pointer;margin:0}
+:is(#duckhead-view,#stocks-view) .yang5-badge{display:inline-block;margin-left:5px;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:700;color:#ff9070;background:rgba(255,107,107,.14);border:1px solid rgba(255,107,107,.5);vertical-align:middle}

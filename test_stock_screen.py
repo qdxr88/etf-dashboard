@@ -1000,6 +1000,17 @@ class StockScreenTest(unittest.TestCase):
         s_cold, _ = duckhead_screen.compute_my_score(cold)
         self.assertLess(s_cold, s_ideal - 10.0)
 
+        # Recent >=5% big yang gets +8 bonus; no medium yang (<3%) gets -15 penalty
+        base = dict(week=4.0, gain20=6.0, patterns=["底部倍量横盘", "N字前两笔"],
+                    hot_sector=False, hot_sectors=[], cap=180.0)
+        s_mid, _ = duckhead_screen.compute_my_score(dict(base, recent_yang_pct=3.8))
+        s_big, d_big = duckhead_screen.compute_my_score(dict(base, recent_yang_pct=7.5))
+        s_flat, d_flat = duckhead_screen.compute_my_score(dict(base, recent_yang_pct=1.6))
+        self.assertEqual(s_big, s_mid + 8.0)
+        self.assertEqual(s_flat, s_mid - 15.0)
+        self.assertIn("阳+8", d_big)
+        self.assertIn("无中阳-15", d_flat)
+
     def test_half_year_wash_launch(self):
         import numpy as np
         import pandas as pd
@@ -1123,6 +1134,63 @@ class StockScreenTest(unittest.TestCase):
         self.assertGreater(ret1m, 0.0)
         combos, _ = tfs._evaluate_factor_combos(item, 0.25, 0.50, dict(flow5=0.8, lg_flow5=0.8, pos_days=4), vt)
         self.assertTrue(any(c in combos for c in ("多头趋势加速", "低估值资金共振")), f"got combos={combos}, item={item}")
+
+    def test_chip_activation_hill(self):
+        import pandas as pd
+        import stock_patterns
+        # 180d history: long decline from 30 -> 14, quiet flat bottom, sharp 6d spike 14->24 on 10x vol,
+        # rapid 13d shrinking retracement back to 16.25, then bullish stabilization bar
+        days = [d.date().isoformat() for d in pd.bdate_range("2026-03-01", periods=180)]
+        bars, vol = [], {}
+        for i, day in enumerate(days):
+            if i < 120:
+                px = 30.0 - 0.13 * i  # 30 -> 14.4
+                vv = 120.0
+            elif i < 160:
+                px = 14.2 + (0.2 if i % 2 == 0 else -0.2)  # quiet low base
+                vv = 100.0
+            elif i < 166:
+                # 6-day steep spike 14.2 -> 24.0 (+69%) on 10x volume burst
+                px = 14.5 + (i - 159) * 1.6
+                vv = 950.0 if i >= 162 else 550.0
+            elif i < 179:
+                # 13-day shrinking retracement 23.5 -> 15.8
+                step = (23.5 - 15.8) / 13.0
+                px = 23.5 - (i - 165) * step
+                vv = max(140.0, 600.0 - (i - 165) * 38.0)
+            else:
+                # Right-foot stabilization yang bar
+                px = 16.25
+                vv = 180.0
+            op = px * 0.99 if i == 179 else px * 1.005
+            bars.append([day, op, px, max(op, px) * 1.01, min(op, px) * 0.99])
+            vol[day] = vv
+        sig = stock_screen.signals(bars, vol, "300413")
+        self.assertIn(stock_patterns.CHIP_ACTIVATION_HILL, sig["patterns"])
+        self.assertTrue(duckhead_screen.has_multiple_patterns([stock_patterns.CHIP_ACTIVATION_HILL]))
+
+        # Reject when there was no volume burst during the hill
+        flat_vol = {d: 100.0 for d in days}
+        self.assertNotIn(stock_patterns.CHIP_ACTIVATION_HILL, stock_screen.signals(bars, flat_vol, "300413")["patterns"])
+
+        # Reject when price is still high near the hill peak (no deep retracement)
+        high_bars = [list(b) for b in bars]
+        high_bars[-1] = [days[-1], 22.8, 23.2, 23.5, 22.7]
+        self.assertNotIn(stock_patterns.CHIP_ACTIVATION_HILL, stock_screen.signals(high_bars, vol, "300413")["patterns"])
+
+    def test_duckhead_requires_two_week_4pct_yang(self):
+        import pandas as pd
+        days = [d.date().isoformat() for d in pd.bdate_range("2026-10-01", periods=30)]
+        # All daily gains < 3% -> rejected by has_two_week_mid_yang
+        flat_bars = [[d, 10.0, 10.0 + (i % 2) * 0.15, 10.2, 9.95] for i, d in enumerate(days)]
+        r_flat = dict(code="000875")
+        self.assertFalse(duckhead_screen.has_two_week_mid_yang(r_flat, flat_bars))
+        # Inject one +4.5% bullish candle 5 sessions ago -> accepted
+        active_bars = [list(b) for b in flat_bars]
+        active_bars[-5] = [days[-5], 10.05, 10.48, 10.55, 10.02]
+        r_active = dict(code="300253")
+        self.assertTrue(duckhead_screen.has_two_week_mid_yang(r_active, active_bars))
+        self.assertGreaterEqual(r_active["recent_yang_10d"], 4.0)
 
 
 if __name__ == "__main__":

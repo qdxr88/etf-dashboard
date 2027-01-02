@@ -119,10 +119,11 @@ PIVOT_LOW_BUY = "中枢下沿止跌"
 TRENDLINE_SUPPORT = "趋势线回踩"
 HALF_YEAR_WASH_LAUNCH = "半年洗盘准备启动"
 BOTTOM_YANG_SHRINK_PULLBACK = "底部大阳缩量回调"
+CHIP_ACTIVATION_HILL = "激活筹码的小山"
 N_WATCH_PATTERNS = {
     N_TWO_LEGS, N_CONFIRM, LOW_TEST_DIGEST, DEEP_DROP_SPACE, CHANNEL_PULLBACK, BOTTOM_VOL_FLAT,
     SPECIAL_LOW, MID_YANG_FLAT_ATTACK, PIVOT_LOW_BUY, TRENDLINE_SUPPORT, HALF_YEAR_WASH_LAUNCH,
-    BOTTOM_YANG_SHRINK_PULLBACK,
+    BOTTOM_YANG_SHRINK_PULLBACK, CHIP_ACTIVATION_HILL,
     "N字起步", "N字涨停", "涨停回马枪", SHRINK_HOLD, "缩量回踩", "老鸭头",
 }
 DEFAULT_WATCH_DAYS = 3
@@ -467,6 +468,80 @@ def bottom_yang_shrink_pullback(df, o, c, h, l, v, code):
             continue
         return True
     return False
+
+
+def chip_activation_hill(df, o, c, h, l, v):
+    """激活筹码的小山: quiet low-position base -> short steep huge-volume spike (>=+28% in <=16d,
+    volume burst >=3.5x pre-hill avg) activating dead bottom chips -> rapid shrinking-volume
+    retracement (>=58% of hill gain, 3d vol <=50% of peak vol) back to low right foot (<=38%
+    historical percentile) with stabilization/early turn (like 芒果超媒 2026-09-16 & 吉大正元 2026-11-27)."""
+    n = len(c)
+    if n < 90 or not np.all(np.isfinite(v[-80:]) & (v[-80:] > 0)):
+        return False
+    cl = float(c[-1])
+    if cl <= 0 or float(c[-2]) <= 0:
+        return False
+    # 1. Currently in a low historical area (<= 38% over up to 3 years)
+    cutoff = (pd.Timestamp(df.day.iloc[-1]) - pd.DateOffset(years=3)).date().isoformat()
+    recent = c[df.day.to_numpy() >= cutoff]
+    if len(recent) < 60:
+        recent = c
+    if 100.0 * float((recent <= cl).mean()) > 38.0 + 1e-10:
+        return False
+
+    # 2. Right-foot stabilization or early turn (not free-falling)
+    ret1 = (cl / float(c[-2]) - 1.0) * 100.0
+    if not (cl >= float(o[-1]) * 0.992 - 1e-10 and ret1 >= -1.5 - 1e-10):
+        return False
+
+    # 3. Prominent hill peak occurring 5..35 trading days ago
+    win_start = max(40, n - 36)
+    win_end = n - 5
+    if win_end <= win_start:
+        return False
+    peak_idx = win_start + int(np.argmax(h[win_start:win_end]))
+    peak_high = float(h[peak_idx])
+    if peak_high <= 0:
+        return False
+
+    # 4. Left-foot launch base 3..16 trading days before peak, with sharp >= +28% surge
+    base_search_start = max(30, peak_idx - 16)
+    base_search_end = max(base_search_start + 1, peak_idx - 2)
+    base_idx = base_search_start + int(np.argmin(l[base_search_start:base_search_end]))
+    base_low = float(l[base_idx])
+    if base_low <= 0 or (peak_high / base_low - 1.0) * 100.0 < 28.0 - 1e-10:
+        return False
+
+    # Quiet low-position base prior to the hill (35 sessions before launch)
+    pre_start = max(0, base_idx - 35)
+    pre_end = max(pre_start + 15, base_idx)
+    pre_c, pre_h, pre_v = c[pre_start:pre_end], h[pre_start:pre_end], v[pre_start:pre_end]
+    if len(pre_c) < 15 or float(pre_h.max()) > peak_high * 0.85 + 1e-10:
+        return False
+    if 100.0 * float((recent <= float(np.median(pre_c))).mean()) > 38.0 + 1e-10:
+        return False
+
+    # 5. Huge chip-activating volume burst during the hill vs quiet pre-hill base
+    pre_v_avg = float(pre_v.mean())
+    hill_v = v[base_idx:min(n - 2, peak_idx + 4)]
+    if pre_v_avg <= 0 or len(hill_v) < 3:
+        return False
+    peak_v_max = float(hill_v.max())
+    peak_v_top3 = float(np.sort(hill_v)[-min(3, len(hill_v)):].mean())
+    if peak_v_max < 3.5 * pre_v_avg - 1e-10 or peak_v_top3 < 2.6 * pre_v_avg - 1e-10:
+        return False
+
+    # 6. Sharp retracement back to right foot on strongly shrinking volume
+    retrace = (peak_high - cl) / (peak_high - base_low)
+    if not (0.58 - 1e-10 <= retrace <= 1.25 + 1e-10):
+        return False
+    if cl > peak_high * 0.80 + 1e-10 or cl < base_low * 0.82 - 1e-10:
+        return False
+    if float(v[-3:].mean()) > 0.50 * peak_v_top3 + 1e-10:
+        return False
+    if n >= 4 and (cl / float(c[-4]) - 1.0) * 100.0 >= 15.0 - 1e-10:
+        return False
+    return True
 
 
 def intraday_healthy_pullback(df, o, c, h, l, v):
@@ -1094,6 +1169,8 @@ def match_patterns(df, volume, code):
         hits.append(BOTTOM_VOL_FLAT)
     if bottom_yang_shrink_pullback(df, o, c, h, l, v, code):
         hits.append(BOTTOM_YANG_SHRINK_PULLBACK)
+    if chip_activation_hill(df, o, c, h, l, v):
+        hits.append(CHIP_ACTIVATION_HILL)
     if intraday_healthy_pullback(df, o, c, h, l, v):
         hits.append(INTRADAY_HEALTHY_PULLBACK)
     if special_bottom_number(df, o, c, h, l):

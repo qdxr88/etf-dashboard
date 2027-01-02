@@ -19,8 +19,8 @@ import eastmoney_flow
 import ths_flow
 import stock_risks
 from stock_patterns import (
-    BOTTOM_START, BOTTOM_VOL_FLAT, BOTTOM_YANG_SHRINK_PULLBACK, DEEP_DROP_SPACE,
-    HALF_YEAR_WASH_LAUNCH, LOW_TEST_DIGEST, VOL_PRICE_HEALTHY,
+    BOTTOM_START, BOTTOM_VOL_FLAT, BOTTOM_YANG_SHRINK_PULLBACK, CHIP_ACTIVATION_HILL,
+    DEEP_DROP_SPACE, HALF_YEAR_WASH_LAUNCH, LOW_TEST_DIGEST, VOL_PRICE_HEALTHY,
     match_patterns, should_retain_watch, watch_pool_limit,
 )
 from divergence import divergence
@@ -364,6 +364,20 @@ def signals(bars, volume, code):
         result["hot"] = True
     elif len(df) >= 11:
         result["hot"] = False
+    if len(df) >= 2:
+        sub_df = df.tail(16)
+        best_yang, best_day = None, ""
+        c_arr = sub_df.close.to_numpy(dtype=float)
+        o_arr = sub_df.open.to_numpy(dtype=float)
+        d_arr = sub_df.day.to_numpy()
+        for idx in range(1, len(c_arr)):
+            if c_arr[idx - 1] > 0 and c_arr[idx] >= o_arr[idx]:
+                g = (c_arr[idx] / c_arr[idx - 1] - 1.0) * 100.0
+                if best_yang is None or g > best_yang:
+                    best_yang = g
+                    best_day = str(d_arr[idx])
+        result["recent_yang_pct"] = round(best_yang, 2) if best_yang is not None else 0.0
+        result["recent_yang_day"] = best_day
     if len(df) >= 41:
         result["bottom"] = bool(divergence(close).iloc[-1] == 1)
     if len(df) >= 61:
@@ -446,6 +460,7 @@ def apply_selection(row, day):
         or BOTTOM_VOL_FLAT in row["patterns"]
         or BOTTOM_YANG_SHRINK_PULLBACK in row["patterns"]
         or HALF_YEAR_WASH_LAUNCH in row["patterns"]
+        or CHIP_ACTIVATION_HILL in row["patterns"]
     )
     row["overhead_excluded"] = bool(row["patterns"] and not low_digest and row.get("overhead_zone")
                                     and (row.get("volume_ratio") or 0) >= 3)

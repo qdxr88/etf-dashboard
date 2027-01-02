@@ -69,6 +69,7 @@
 </select>
 <select id="duck-state-filter" aria-label="按筛选状态">
 <option value="">全部状态</option>
+<option value="yang5">⚡ 近期单日涨 ≥ 5%</option>
 <option value="hotsector">🔥 热门板块重点推荐</option>
 <option value="fresh">今日新触发</option>
 <option value="watch">留池观察</option>
@@ -84,6 +85,7 @@
 <option value="60">≥ 60 分</option>
 </select>
 <label class="dual-filter-pill" title="仅显示同时入选「我的因子」与「Tushare因子」的标的"><input id="duck-dual-only" type="checkbox"> ✦ 双边因子确认 <span id="duck-dual-cnt"></span></label>
+<label class="yang5-filter-pill" title="仅显示近 15 个交易日有过单日 ≥ 5% 阳线的强激活标的"><input id="duck-yang5-only" type="checkbox"> ⚡ 近期涨≥5% <span id="duck-yang5-cnt"></span></label>
 <!-- TABLE_FILTERS -->
 <input id="duck-search" type="search" aria-label="搜索股票" placeholder="名称、代码、行业或条件">
 <label><input id="duck-extra" type="checkbox"> 更多指标</label>
@@ -95,7 +97,7 @@
 </div>
 <figure class="industry-chart"><figcaption>行业分布<span>前六行业 · 悬停查看细分方向</span></figcaption><div class="stock-plot industry-plot" id="duck-industry-plot"></div></figure>
 <div id="duck-industry-tip" class="industry-tip" role="tooltip" hidden></div>
-<p class="chart-note">至少命中 2 个不同条件才入选。无新信号的留池股按原入选条件核对。近 5 日累计净流出，且其中至少 4 日净流出或最近 3 日连续净流出时剔除。资金数据不完整的股票不按此项剔除。涨跌幅按各股行情日计算。</p>
+<p class="chart-note">至少命中 2 个不同条件（或单独命中复合图形「激活筹码的小山」），且近 2 周（10 个交易日）内必须有至少 1 根 ≥ 4% 的中阳线才入选。无新信号的留池股按原入选条件核对。近 5 日累计净流出，且其中至少 4 日净流出或最近 3 日连续净流出时剔除。资金数据不完整的股票不按此项剔除。涨跌幅按各股行情日计算。</p>
 <div class="table-wrap" tabindex="0" aria-label="我的因子条件匹配结果">
 <table aria-label="我的因子结果"><thead><tr></tr></thead><tbody></tbody></table>
 <p id="duck-empty" class="muted" hidden style="padding:26px;text-align:center"></p>
@@ -109,7 +111,7 @@
   <p><b>经营情况</b>　最新财报归母净利润累计同比下降 ≥ 35% 或单季下降 ≥ 40% 时，核对同期报告及业绩预告。仅在披露支持公司自身经营恶化时剔除。单纯亏损、营收下降或行业周期波动均保留。原因不明或资料缺失会列为待核对。</p>
 <p>港股仅核查公告，缺少同口径的比例和归母变动原因时保留待核对。</p>
 <p><b>数据独立存储与定时实时扫描</b>　全量扫描沪深北非 ST / 退市 A 股（~5100 只）+ 港股主板活跃标的（市值 30–5000 亿港币），盘中叠加腾讯实时行情获取最新价量，缓存与结果单独保存在 <code>.tushare-cache/duckhead/</code>。交易日 <b>17:00</b> 自动运行一次，也可随时点击右上角手动刷新。</p>
-<p><b>统一形态、半年洗盘准备启动、底部倍量横盘、上升通道回踩、盘中健康回踩、低位试盘消化、超跌远离套牢与留池观察规则</b>　总市值低于 30 亿一律剔除，含热门板块与留池股。3 日或 20 日涨幅 ≥ 20% 也剔除。形态包括<b>半年洗盘准备启动</b>（基于近 1 年 240 日与近半年 120 日归一化 K 线形态配对：1 年内高点腰斩回撤 ≥ 44%、中间经历半年波浪式下降或波浪式横盘缩量中枢洗盘、近期下探挖坑击穿中枢下沿并出现底部放量阳线承接、当前处于刚站稳或准备启动主升浪区间，如三六零 2026-12 形态）、<b>趋势线回踩</b>（近一年内 ≥ 3 个阶段性低点近似落在同一条水平/上升支撑趋势线上、期间未有效跌破，现价再次回落至趋势线附近，如华大九天形态）、<b>中枢下沿止跌</b>（45–60 日形成明显三段重叠水平震荡中枢、箱幅 12%–35%，回踩至中枢下沿 30% 区域且不破箱底收阳止跌，如立讯精密形态）、<b>中阳横盘放量上攻</b>（中/大阳放量起涨后横盘缩量蓄势 6–22 日、再温和放量上攻且未透支，如海量数据形态）、<b>底部特殊数字</b>（近 60 日阶段低点落在近 10 日内且精确出现豹子号/重复/对称/顺子/整十整百价，如 222.00、18.88、12.12，止跌且未透支）、<b>盘中健康回踩</b>（放量突破后 1–3 日盘中急探 ≥ 3% 回踩前支撑拉出长下影收阳承接、量能较前日缩量且未透支，如盛和资源形态）、<b>底部倍量横盘</b>（历史分位 ≤ 35% 且未透支，近 3–8 日出现 ≥ 2 倍量启动后窄幅横盘约一周且不破启动低点，如普联软件形态）、<b>上升通道回踩</b>（近 25 日高低点稳步抬高、旗形/通道内缩量回踩下沿不破前低，如泰凌微形态）、<b>低位试盘消化</b>（历史分位 ≤ 35% 且前期未涨，放量 ≥ 1 倍通过长上影释放抛压或高开低走消化套牢盘，如益方生物形态）、<b>超跌远离套牢</b>（连续大跌打出空间：10 日跌 ≥ 10% 或 20 日跌 ≥ 12%、60 日跌 ≥ 15% 或回撤 ≥ 18%、BIAS20 ≤ -7%、抛压趋缓且 Tushare 筹码距上方压力位空间 ≥ 15%）、<b>N字前两笔</b>（近 1–14 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 0.5%–15% 不破关键支撑；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 标记<b>N字止跌确认</b>；若处于历史低位 ≤ 45% 且回调收盘始终不破大阳线开盘价，同步标记<b>底部大阳缩量回调</b>，如卫宁健康回调期形态）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：已入选标的自动进入独立观察池（<code>.tushare-cache/duckhead/pool.json</code>）先保存 <b>3 个交易日</b>，超过 3 个交易日且确认不再符合技术与量价条件后自动删除；期间触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则提前移出。</p>
+<p><b>统一形态、激活筹码的小山、半年洗盘准备启动、底部倍量横盘、上升通道回踩、盘中健康回踩、低位试盘消化、超跌远离套牢与留池观察规则</b>　总市值低于 30 亿一律剔除，含热门板块与留池股。3 日或 20 日涨幅 ≥ 20% 也剔除。形态包括<b>激活筹码的小山</b>（复合图形条件，可单独入选：长期低位冷清筑底后，在 ≤ 16 日内突然急拉 ≥ 28% 且成交量爆发 ≥ 3.5 倍前均量、一次性激活底部死筹造出“小山”，随后 5–35 日内快速缩量回吐 ≥ 58% 涨幅回到低位山脚（历史分位 ≤ 38%，近 3 日均量缩至山峰顶量 ≤ 50%），当前收阳/止跌企稳准备走主升浪，如芒果超媒 2026-09-16、吉大正元 2026-11-27 形态）、<b>半年洗盘准备启动</b>（基于近 1 年 240 日与近半年 120 日归一化 K 线形态配对：1 年内高点腰斩回撤 ≥ 44%、中间经历半年波浪式下降或波浪式横盘缩量中枢洗盘、近期下探挖坑击穿中枢下沿并出现底部放量阳线承接、当前处于刚站稳或准备启动主升浪区间，如三六零 2026-12 形态）、<b>趋势线回踩</b>（近一年内 ≥ 3 个阶段性低点近似落在同一条水平/上升支撑趋势线上、期间未有效跌破，现价再次回落至趋势线附近，如华大九天形态）、<b>中枢下沿止跌</b>（45–60 日形成明显三段重叠水平震荡中枢、箱幅 12%–35%，回踩至中枢下沿 30% 区域且不破箱底收阳止跌，如立讯精密形态）、<b>中阳横盘放量上攻</b>（中/大阳放量起涨后横盘缩量蓄势 6–22 日、再温和放量上攻且未透支，如海量数据形态）、<b>底部特殊数字</b>（近 60 日阶段低点落在近 10 日内且精确出现豹子号/重复/对称/顺子/整十整百价，如 222.00、18.88、12.12，止跌且未透支）、<b>盘中健康回踩</b>（放量突破后 1–3 日盘中急探 ≥ 3% 回踩前支撑拉出长下影收阳承接、量能较前日缩量且未透支，如盛和资源形态）、<b>底部倍量横盘</b>（历史分位 ≤ 35% 且未透支，近 3–8 日出现 ≥ 2 倍量启动后窄幅横盘约一周且不破启动低点，如普联软件形态）、<b>上升通道回踩</b>（近 25 日高低点稳步抬高、旗形/通道内缩量回踩下沿不破前低，如泰凌微形态）、<b>低位试盘消化</b>（历史分位 ≤ 35% 且前期未涨，放量 ≥ 1 倍通过长上影释放抛压或高开低走消化套牢盘，如益方生物形态）、<b>超跌远离套牢</b>（连续大跌打出空间：10 日跌 ≥ 10% 或 20 日跌 ≥ 12%、60 日跌 ≥ 15% 或回撤 ≥ 18%、BIAS20 ≤ -7%、抛压趋缓且 Tushare 筹码距上方压力位空间 ≥ 15%）、<b>N字前两笔</b>（近 1–14 日大阳 &gt;5% 或涨停且放量启动 + 缩量回调 0.5%–15% 不破关键支撑；叠加 KDJ/十字星/锤头线/BIAS&lt;-5 标记<b>N字止跌确认</b>；若处于历史低位 ≤ 45% 且回调收盘始终不破大阳线开盘价，同步标记<b>底部大阳缩量回调</b>，如卫宁健康回调期形态）、老鸭头、放量后缩量不破低、低位缩量孕线、横盘挖坑首阳、倍量突破平台、箱体/三角形/牛旗/杯柄/VCP、底反转及短线组合等。<b>留池观察规则</b>：已入选标的自动进入独立观察池（<code>.tushare-cache/duckhead/pool.json</code>）先保存 <b>3 个交易日</b>，超过 3 个交易日且确认不再符合技术与量价条件后自动删除；期间触发排雷项、较入选价跌破 <b>-8%</b>、跌破 20 日线超 3% 且亏超 5%、或涨幅 ≥ <b>+20%</b> 且无新形态，则提前移出。</p>
 <p><b>历史位置百分比</b>　按该股近 2 年复权收盘价不高于当前收盘价的交易日占比计算，≥ 80% 已自动排除，越低代表所处位置越低。</p>
 </details>
 <script>
@@ -121,7 +123,7 @@
   const flowFilter = find('#duck-flow-filter'), valFilter = find('#duck-val-filter'), capFilter = find('#duck-cap-filter');
   const flowTip = find('#duck-flow-tip'), extra = find('#duck-extra');
   const stateFilter = find('#duck-state-filter');
-  const patternFilter = find('#duck-pattern-filter'), scoreFilter = find('#duck-score-filter'), dualOnly = find('#duck-dual-only'), dualCnt = find('#duck-dual-cnt'), badge = find('#duck-badge');
+  const patternFilter = find('#duck-pattern-filter'), scoreFilter = find('#duck-score-filter'), dualOnly = find('#duck-dual-only'), dualCnt = find('#duck-dual-cnt'), yang5Only = find('#duck-yang5-only'), yang5Cnt = find('#duck-yang5-cnt'), badge = find('#duck-badge');
   const exportBtn = find('#duck-export'), exportFmt = find('#duck-format');
   const progressWrap = find('#duck-progress-wrap'), progressText = find('#duck-progress-text');
   const progressPct = find('#duck-progress-pct'), progressFill = find('#duck-progress-fill');
@@ -174,6 +176,7 @@
     const cond = (patternFilter.value ? '_' + patternFilter.value : '')
       + (scoreFilter.value ? '_≥' + scoreFilter.value + '分' : '')
       + (capFilter.value ? '_' + (capOpt.dataset.label || capOpt.textContent).replace(/[（）\s]/g, '') : '')
+      + (yang5Only.checked ? '_近期涨≥5%' : '')
       + (dualOnly.checked ? '_双边因子确认' : '');
     const file = new Blob([exportCodes.join('\r\n') + '\r\n'], {
       type: fmt === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8'
@@ -268,7 +271,9 @@
     const q = search.value.trim().toLowerCase();
     const rowPats = r => (r.patterns && r.patterns.length) ? r.patterns : (r.entry_patterns || []);
     const matchMarket = r => !marketFilter.value || ((r.market || (String(r.code || '').endsWith('.HK') ? 'HK' : 'A')) === marketFilter.value);
+    const isYang5 = r => (r.recent_yang_10d != null ? r.recent_yang_10d >= 5.0 : (r.recent_yang_pct != null ? r.recent_yang_pct >= 5.0 : !!r.hot));
     const matchState = r => !stateFilter.value || ({
+      yang5: isYang5(r),
       hotsector: !!r.hot_sector,
       fresh: r.pick && !r.watch_only,
       watch: !!r.watch_only,
@@ -277,8 +282,10 @@
     const valuation = {pe30:'pe_pct', ps30:'ps_pct', pb30:'pb_pct'}[valFilter.value];
     const dualSet = new Set(data.dual_codes || []);
     if (dualCnt) dualCnt.textContent = '(' + rows.filter(r => dualSet.has(r.code)).length + ')';
+    if (yang5Cnt) yang5Cnt.textContent = '(' + rows.filter(isYang5).length + ')';
     const candidates = rows.filter(r =>
       (!dualOnly.checked || dualSet.has(r.code)) &&
+      (!yang5Only.checked || isYang5(r)) &&
       (!valuation || (r[valuation] != null && r[valuation] <= 30)) &&
       matchMarket(r) &&
       matchState(r) &&
@@ -382,6 +389,16 @@
             db.textContent = '✦ 双因子共振';
             td.append(db);
           }
+          if (isYang5(r)) {
+            const yb = document.createElement('span');
+            yb.className = 'yang5-badge';
+            const ypVal = r.recent_yang_10d ?? r.recent_yang_pct;
+            const yDay = r.recent_yang_10d_day || r.recent_yang_day;
+            const yp = ypVal != null ? `+${ypVal.toFixed(1)}%` : '≥5%';
+            yb.title = yDay ? `近 2 周最强单日阳线：${yDay}（${yp}）` : '近两周有过单日 ≥ 5% 阳线激活';
+            yb.textContent = `⚡ ${yp}`;
+            td.append(yb);
+          }
           const small = document.createElement('small');
           let suffix = '';
           if (r.watch_only) {
@@ -419,7 +436,7 @@
           }
         }
         if (key === 'percentile') td.className = val <= 35 ? 'good' : val >= 80 ? 'risk' : '';
-        if (key === 'hot' && val) td.className = 'risk';
+        if (key === 'hot' && val) td.className = 'good';
         if (key === 'bottom' && val) td.className = 'good';
         if (extraKeys.has(key)) td.classList.add('duck-extra');
       }
@@ -434,6 +451,7 @@
   patternFilter.onchange = render;
   scoreFilter.onchange = render;
   dualOnly.onchange = render;
+  yang5Only.onchange = render;
   extra.onchange = flowFilter.onchange = valFilter.onchange = capFilter.onchange = render;
   search.oninput = render;
 

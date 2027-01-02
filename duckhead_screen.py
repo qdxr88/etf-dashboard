@@ -16,7 +16,7 @@ import duckhead_metrics
 import sxfeed
 import ts_funds
 from etf_analysis import CHINA_TIME, tencent_daily
-from stock_patterns import VOL_PRICE_HEALTHY, should_retain_watch, watch_pool_limit
+from stock_patterns import CHIP_ACTIVATION_HILL, VOL_PRICE_HEALTHY, should_retain_watch, watch_pool_limit
 from stock_screen import (
     apply_selection,
     check_turnover,
@@ -446,7 +446,8 @@ def make_kline15(bars, volume):
 
 
 def has_multiple_patterns(patterns):
-    return len({p.strip() for p in patterns or [] if p and p.strip()}) >= 2
+    uniq = {p.strip() for p in patterns or [] if p and p.strip()}
+    return len(uniq) >= 2 or CHIP_ACTIVATION_HILL in uniq
 
 
 def meets_market_cap(row):
@@ -464,12 +465,45 @@ def eligible_patterns(row):
     return has_multiple_patterns(patterns)
 
 
+MIN_TWO_WEEK_YANG_PCT = 4.0
+
+
+def _attach_recent_yang(row, bars=None):
+    """Populate recent_yang_10d (2-week / 10 trading days) and recent_yang_pct (15d) max single-day bullish gain."""
+    seq = bars if bars is not None else (row.get("kline60") or [])
+    if len(seq) >= 2:
+        for win, pct_key, day_key in ((11, "recent_yang_10d", "recent_yang_10d_day"),
+                                      (16, "recent_yang_pct", "recent_yang_day")):
+            sub = seq[-win:]
+            best, best_day = None, ""
+            for i in range(1, len(sub)):
+                prev_c, op, cl = sub[i - 1][2], sub[i][1], sub[i][2]
+                if prev_c and prev_c > 0 and cl >= op:
+                    g = (cl / prev_c - 1.0) * 100.0
+                    if best is None or g > best:
+                        best = g
+                        best_day = str(sub[i][0])
+            row[pct_key] = round(best, 2) if best is not None else 0.0
+            row[day_key] = best_day
+    return row
+
+
+def has_two_week_mid_yang(row, bars=None, min_pct=MIN_TWO_WEEK_YANG_PCT):
+    """Require at least one bullish candle with >= 4% single-day gain within the past 2 weeks (10 trading days)."""
+    _attach_recent_yang(row, bars)
+    val = row.get("recent_yang_10d")
+    if val is None:
+        return True
+    return float(val) >= min_pct - 1e-9
+
+
 def compute_my_score(row):
     """Compute 0-100 composite score for 我的因子:
     1) Recent gain sweet-spot (0-30): rewards early gentle start, penalizes overextended run-ups;
     2) Matched factor count (0-30);
     3) Recent hot sector/industry resonance (0-20);
-    4) Market cap sweet-spot near 100-300B CNY (0-20).
+    4) Market cap sweet-spot near 100-300B CNY (0-20);
+    5) Recent 15d bullish activation adjustment: >=+5% big yang (+8), 3%~5% mid yang (0), <3% no mid yang (-15).
     Returns (score: float, detail: str).
     """
     # 1. Recent gain (week 0-16 + gain20 0-14 = 0-30)
@@ -537,8 +571,24 @@ def compute_my_score(row):
     else:
         cap_score = 3.0
 
-    total = round(min(100.0, max(0.0, gain_score + pat_score + hot_score + cap_score)), 1)
-    detail = f"涨{gain_score:g} · 因{pat_score:g} · 热{hot_score:g} · 值{cap_score:g}"
+    # 5. Recent 15d bullish candle activation adjustment:
+    #    >=5% big yang: +8 pts; 3%-5% mid yang: 0 pts; <3% (no medium yang, dead flat): -15 pts
+    ry = row.get("recent_yang_pct")
+    if ry is None:
+        yang_adj = 8.0 if row.get("hot") else 0.0
+        yang_txt = " · 阳+8" if yang_adj > 0 else ""
+    elif ry >= 5.0 - 1e-9:
+        yang_adj = 8.0
+        yang_txt = " · 阳+8"
+    elif ry >= 3.0 - 1e-9:
+        yang_adj = 0.0
+        yang_txt = ""
+    else:
+        yang_adj = -15.0
+        yang_txt = " · 无中阳-15"
+
+    total = round(min(100.0, max(0.0, gain_score + pat_score + hot_score + cap_score + yang_adj)), 1)
+    detail = f"涨{gain_score:g} · 因{pat_score:g} · 热{hot_score:g} · 值{cap_score:g}{yang_txt}"
     return total, detail
 
 
@@ -550,6 +600,8 @@ def evaluate_bars(code, name, bars, volume, day_str, *, include_watch=False):
     row.update(signals(bars, volume, code))
     apply_selection(row, day_str)
     if not has_multiple_patterns(row.get("patterns")):
+        row["pick"] = False
+    if not has_two_week_mid_yang(row, bars):
         row["pick"] = False
     if not row["pick"] and not include_watch:
         return None
@@ -1256,6 +1308,8 @@ def snapshot(force=False):
                     except (OSError, ValueError):
                         pass
         patch_live_kline60(report["rows"])
+        report["rows"] = [r for r in report["rows"] if has_two_week_mid_yang(r)]
+        report["retained_count"] = sum(bool(r.get("retained")) for r in report["rows"])
         duckhead_metrics.attach(report)
     codes = dict.fromkeys(r["code"] for r in report.get("rows", []) if not _is_hk(r["code"]))
     profiles = load_profiles()
@@ -1269,6 +1323,7 @@ def snapshot(force=False):
         except Exception:
             pass
         for r in report["rows"]:
+            _attach_recent_yang(r)
             sc, sd = compute_my_score(r)
             r["score"] = sc
             r["score_detail"] = sd
